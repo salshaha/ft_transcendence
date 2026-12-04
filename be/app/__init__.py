@@ -1,6 +1,8 @@
 from flask import Flask, jsonify
 from flask_cors import CORS
 from flask_migrate import Migrate
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.extensions import db
 
@@ -68,6 +70,16 @@ def create_app():
         return jsonify({
             "message": "The request body is larger than the server limit"
         }), 413
+
+    @app.get("/api/healthz")
+    def health_check():
+        try:
+            db.session.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            db.session.rollback()
+            app.logger.exception("Backend database health check failed")
+            return jsonify({"status": "unhealthy"}), 503
+        return jsonify({"status": "ok"}), 200
 
     @app.errorhandler(429)
     def rate_limit_exceeded(_error):

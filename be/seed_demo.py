@@ -100,6 +100,9 @@ def seed_demo_data():
         domains = ["CS", "SE", "DS"]
         for index in range(1, 101):
             email = f"student{index}@example.com"
+            major = random.choice(majors)
+            joined_year = random.choice([2022, 2023, 2024])
+            domain = random.choice(domains)
             user = User.query.filter_by(email=email).first()
             if user is None:
                 user = User(
@@ -109,9 +112,9 @@ def seed_demo_data():
                     password_hash=generate_password_hash(DEMO_PASSWORD),
                     role="student",
                     student_id=f"S{index:04d}",
-                    major=random.choice(majors),
-                    joined_year=random.choice([2022, 2023, 2024]),
-                    domain=random.choice(domains),
+                    major=major,
+                    joined_year=joined_year,
+                    domain=domain,
                 )
                 db.session.add(user)
             else:
@@ -219,8 +222,7 @@ def seed_demo_data():
 
         # Teams
         for project in projects:
-            team_count = random.randint(3, 5)
-            for team_number in range(1, team_count):
+            for team_number in range(1, 4):
                 name = f"Team {team_number}"
                 team = Team.query.filter_by(
                     project_id=project.id, name=name
@@ -242,9 +244,7 @@ def seed_demo_data():
                     for student_id in enrolled_students
                     if student_id not in existing_members
                 ]
-                random.shuffle(candidates)
-                to_add_count = random.randint(1, project.max_members_per_team)
-                to_add = candidates[:to_add_count]
+                to_add = sorted(candidates)[:project.max_members_per_team]
 
                 if team is None and to_add:
                     team = Team(
