@@ -1,21 +1,16 @@
 services:
   postgres:
     image: postgres:17
-    container_name: team-platform-postgres
     restart: unless-stopped
 
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-team_platform}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD_FILE: /vault/credentials/postgres-password
+      POSTGRES_PASSWORD_FILE: /run/postgres-credentials/postgres-password
 
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - vault_credentials:/vault/credentials:ro
-
-    depends_on:
-      vault-init:
-        condition: service_completed_successfully
+      - postgres_credentials:/run/postgres-credentials:ro
 
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-team_platform}"]
@@ -23,6 +18,10 @@ services:
       timeout: 5s
       retries: 12
       start_period: 5s
+
+    depends_on:
+      vault-init:
+        condition: service_completed_successfully
 
     networks:
       - backend_database
@@ -32,7 +31,6 @@ services:
       context: ./be
       dockerfile: Dockerfile
 
-    container_name: team-platform-backend
     restart: unless-stopped
     command:
       - /bin/sh
@@ -70,6 +68,17 @@ services:
       vault-agent:
         condition: service_healthy
 
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/healthz', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
     networks:
       - backend_ingress
       - backend_database
@@ -81,7 +90,6 @@ services:
       context: ./fe
       dockerfile: Dockerfile
 
-    container_name: team-platform-frontend
     restart: unless-stopped
 
     volumes:
@@ -91,12 +99,22 @@ services:
     environment:
       NODE_ENV: development
 
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:5173/').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
     networks:
       - frontend_ingress
 
   waf:
     image: owasp/modsecurity-crs:4.25.2-nginx-202611190211-lts@sha256:98d448750b86f5f94ca570590dd1461e3ab24efc97e7c41b271a55ac33b331fe
-    container_name: team-platform-waf
     restart: unless-stopped
 
     ports:
@@ -142,15 +160,19 @@ services:
 
   vault:
     image: hashicorp/vault:2.2.2
-    container_name: team-platform-vault
     restart: unless-stopped
 
     command: ["server"]
     cap_add:
       - IPC_LOCK
-    security_opt:
-      - no-new-privileges:true
 
+    # Snap-packaged Docker's AppArmor profile blocks no-new-privileges for
+    # Vault on this host. Keep IPC_LOCK and unlimited memlock for Vault's
+    # supported memory locking; do not add no-new-privileges here.
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
     volumes:
       - vault_data:/vault/file
       - ./vault/vault.hcl:/vault/config/vault.hcl:ro
@@ -160,7 +182,6 @@ services:
 
   vault-init:
     image: hashicorp/vault:2.2.2
-    container_name: team-platform-vault-init
     user: "0:0"
     restart: "no"
 
@@ -174,27 +195,29 @@ services:
       VAULT_AGENT_UID: ${VAULT_AGENT_UID:-1000}
       VAULT_AGENT_GID: ${VAULT_AGENT_GID:-1000}
 
+    network_mode: "service:vault"
+
     volumes:
       - ./vault/auto-unseal.sh:/vault/auto-unseal.sh:ro
+      - ./vault/configure-vault.sh:/vault/configure-vault.sh:ro
       - ./vault/policies/backend.hcl:/vault/policies/backend.hcl:ro
       - vault_credentials:/vault/credentials
+      - postgres_credentials:/vault/postgres-credentials
+      - postgres_data:/vault/postgres-data:ro
+      - ${EVALUATOR_VAULT_RECOVERY_DIR:-${HOME}/.local/share/ft_transcendence}:/vault/recovery
 
     depends_on:
       - vault
 
-    networks:
-      - vault_private
-
   vault-agent:
     image: hashicorp/vault:2.2.2
-    container_name: team-platform-vault-agent
     restart: unless-stopped
 
     user: "${VAULT_AGENT_UID:-1000}:${VAULT_AGENT_GID:-1000}"
     command: ["agent", "-config=/vault/config/agent.hcl"]
-    security_opt:
-      - no-new-privileges:true
 
+    # This service also omits no-new-privileges for the Snap/AppArmor
+    # compatibility issue documented above.
     volumes:
       - ./vault/agent.hcl:/vault/config/agent.hcl:ro
       - vault_credentials:/vault/credentials:ro
@@ -218,6 +241,7 @@ volumes:
   postgres_data:
   vault_data:
   vault_credentials:
+  postgres_credentials:
   backend_uploads:
 
 networks:

@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+ENV_FILE="${PROJECT_ROOT}/.env"
+COMPOSE_LOGS_ENABLED=0
+
+cd "${PROJECT_ROOT}"
+
+compose() {
+  docker compose --env-file "${ENV_FILE}" "$@"
+}
+
+print_compose_logs() {
+  if [[ "${COMPOSE_LOGS_ENABLED}" != "1" ]]; then
+    return
+  fi
+
+  printf '\nRecent Compose logs (sensitive values redacted):\n' >&2
+  compose logs --no-color --tail=60 postgres vault vault-init vault-agent backend frontend waf 2>&1 |
+    sed -E \
+      -e 's/("?[-[:alnum:]_]*(password|secret|token|role_id|credential)[-[:alnum:]_]*"?[[:space:]]*[:=][[:space:]]*"?)[^",[:space:]}]+/\1[REDACTED]/Ig' \
+      -e 's#([[:alnum:]_]+://[^:/@[:space:]]+:)[^/@[:space:]]+@#\1[REDACTED]@#g' >&2 || true
+}
+
+fail() {
+  printf 'ERROR: %s\n' "$1" >&2
+  print_compose_logs
+  exit 1
+}
+
+handle_error() {
+  local status=$?
+  local line=$1
+  trap - ERR
+  printf 'ERROR: Setup failed at script line %s (exit code %s).\n' "${line}" "${status}" >&2
+  print_compose_logs
+  exit "${status}"
+}
+
+handle_interrupt() {
+  printf '\nSetup interrupted; any started services and persistent data were left in place.\n' >&2
+  exit 130
+}
+
+trap 'handle_error "$LINENO"' ERR
+trap handle_interrupt INT TERM
+
+read_env_value() {
+  local key=$1
+  awk -v key="${key}" '
+    /^[[:space:]]*#/ { next }
+    {
+      separator = index($0, "=")
+      if (separator && substr($0, 1, separator - 1) == key) {
+        value = substr($0, separator + 1)
+        sub(/^[[:space:]]+/, "", value)
+        sub(/[[:space:]]+$/, "", value)
+        quote = substr(value, 1, 1)
+        if ((quote == "\"" || quote == sprintf("%c", 39)) && substr(value, length(value), 1) == quote) {
+          value = substr(value, 2, length(value) - 2)
+        }
+        print value
+        exit
+      }
+    }
+  ' "${ENV_FILE}"
+}
+
+check_required_files() {
+  local file
+  local required_files=(
+    ".env.example"
+    "docker-compose.yml"
+    "be/Dockerfile"
+    "be/requirements.txt"
+    "be/migrations/env.py"
+    "be/seed_demo.py"
+    "fe/Dockerfile"
+    "fe/package.json"
+    "fe/package-lock.json"
+    "vault/auto-unseal.sh"
+    "vault/configure-vault.sh"
+    "vault/agent.hcl"
+    "vault/vault.hcl"
+    "vault/policies/backend.hcl"
+    "waf/modsecurity.env"
+    "waf/nginx/default.conf.template"
+    "waf/nginx/00-connection-map.conf.template"
+    "waf/nginx/proxy-headers.conf.template"
+    "waf/nginx/security-headers.conf.template"
+    "waf/modsecurity-override.conf.template"
+  )
+
+  for file in "${required_files[@]}"; do
+    if [[ ! -f "${PROJECT_ROOT}/${file}" ]]; then
+      fail "Required project file is missing: ${file}"
+    fi
+  done
+}
+
+check_port_available() {
+  local port=$1
+
+  if compose ps --status running --services 2>/dev/null | grep -Fxq "waf"; then
+    return
+  fi
+
+  if command -v ss >/dev/null 2>&1; then
+    if ss -H -ltn "sport = :${port}" | grep -q .; then
+      fail "TCP port ${port} is already in use. Change WAF_HTTP_PORT in .env or stop the other service."
+    fi
+  elif command -v lsof >/dev/null 2>&1; then
+    if lsof -nP -iTCP:"${port}" -sTCP:LISTEN >/dev/null 2>&1; then
+      fail "TCP port ${port} is already in use. Change WAF_HTTP_PORT in .env or stop the other service."
+    fi
+  else
+    fail "Cannot verify TCP port availability: install ss (iproute2) or lsof, then rerun."
+  fi
+}
+
+database_query() {
+  local sql=$1
+  compose exec -T postgres sh -eu -c \
+    'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -Atqc "$1"' \
+    sh "${sql}"
+}
+
+printf '==========================================\n'
+printf '       PROJECT EVALUATOR SETUP\n'
+printf '==========================================\n\n'
+
+printf '[1/8] Checking system requirements...\n'
+check_required_files
+command -v docker >/dev/null 2>&1 || fail "Docker is required. Install Docker Engine or Docker Desktop."
+command -v curl >/dev/null 2>&1 || fail "curl is required for application health checks."
+docker compose version >/dev/null 2>&1 || fail "Docker Compose is required. Install the Docker Compose plugin."
+docker info >/dev/null 2>&1 || fail "The Docker daemon is not running or the current user cannot access it."
+
+printf '\n[2/8] Preparing environment configuration...\n'
+if [[ ! -e "${ENV_FILE}" && ! -L "${ENV_FILE}" ]]; then
+  (umask 077 && cp "${PROJECT_ROOT}/.env.example" "${ENV_FILE}") ||
+    fail "Could not create .env from .env.example."
+  chmod 600 "${ENV_FILE}" ||
+    fail "Could not restrict permissions on the newly created .env file."
+  printf 'Created .env from .env.example; generated application secrets will remain in Vault.\n'
+elif [[ ! -f "${ENV_FILE}" || ! -r "${ENV_FILE}" ]]; then
+  fail ".env exists but is not a readable regular file; it was left unchanged."
+else
+  printf 'Keeping the existing .env unchanged.\n'
+fi
+
+[[ -n "${HOME:-}" && -d "${HOME}" ]] ||
+  fail "HOME must point to an existing directory so Vault recovery material can be stored outside the repository."
+RECOVERY_DIR="${EVALUATOR_VAULT_RECOVERY_DIR:-${HOME}/.local/share/ft_transcendence}"
+if [[ -L "${RECOVERY_DIR}" || ( -e "${RECOVERY_DIR}" && ! -d "${RECOVERY_DIR}" ) ]]; then
+  fail "Vault recovery directory is not a regular directory; it was left unchanged."
+fi
+mkdir -p "${RECOVERY_DIR}"
+chmod 700 "${RECOVERY_DIR}" ||
+  fail "Could not restrict permissions on the Vault recovery directory."
+export EVALUATOR_VAULT_RECOVERY_DIR="${RECOVERY_DIR}"
+
+WAF_PORT="$(read_env_value WAF_HTTP_PORT)"
+WAF_ORIGIN="$(read_env_value WAF_PUBLIC_ORIGIN)"
+WAF_PORT="${WAF_PORT:-8080}"
+WAF_ORIGIN="${WAF_ORIGIN:-http://localhost:${WAF_PORT}}"
+WAF_ORIGIN="${WAF_ORIGIN%/}"
+
+[[ "${WAF_PORT}" =~ ^[0-9]+$ ]] && (( WAF_PORT >= 1 && WAF_PORT <= 65535 )) ||
+  fail "WAF_HTTP_PORT in .env must be a TCP port from 1 through 65535."
+if [[ "${WAF_ORIGIN}" =~ ^(https?)://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:([0-9]{1,5}))?$ ]]; then
+  WAF_SCHEME="${BASH_REMATCH[1]}"
+  ORIGIN_PORT="${BASH_REMATCH[4]}"
+else
+  fail "WAF_PUBLIC_ORIGIN in .env must contain only a scheme, host, and optional port."
+fi
+if [[ -z "${ORIGIN_PORT}" ]]; then
+  if [[ "${WAF_SCHEME}" == "https" ]]; then
+    ORIGIN_PORT=443
+  else
+    ORIGIN_PORT=80
+  fi
+fi
+[[ "${ORIGIN_PORT}" == "${WAF_PORT}" ]] ||
+  fail "WAF_PUBLIC_ORIGIN's port must match WAF_HTTP_PORT (${WAF_PORT}); update both values in .env."
+
+compose config --quiet || fail "Docker Compose configuration is invalid. Check .env and docker-compose.yml."
+check_port_available "${WAF_PORT}"
+
+printf '\n[3/8] Building Docker images...\n'
+COMPOSE_LOGS_ENABLED=1
+compose build backend frontend || fail "Building the backend or frontend image failed."
+
+printf '\n[4/8] Starting infrastructure...\n'
+compose up -d vault ||
+  fail "Could not start Vault. Check Docker resources and the Vault logs."
+compose up -d --force-recreate vault-init ||
+  fail "Vault initialization or unsealing failed. Check the Vault logs."
+compose up -d --wait --wait-timeout 180 postgres vault-agent ||
+  fail "Infrastructure did not start healthy. Check Docker resources and the Vault/PostgreSQL logs."
+
+printf '\n[5/8] Waiting for PostgreSQL and verifying connectivity...\n'
+database_ready="$(database_query 'SELECT 1;')" ||
+  fail "PostgreSQL is not accepting queries."
+[[ "${database_ready}" == "1" ]] ||
+  fail "PostgreSQL returned an unexpected connectivity check result."
+
+printf '\n[6/8] Applying and verifying database migrations...\n'
+compose run --rm --no-deps backend python -m flask --app run db upgrade heads ||
+  fail "Database migrations failed; existing database data was not reset."
+expected_heads="$(
+  compose run --rm --no-deps backend python -m flask --app run db heads |
+    awk 'NF { print $1 }' |
+    sort
+)" || fail "Could not read the migration heads."
+applied_heads="$(database_query 'SELECT version_num FROM alembic_version ORDER BY version_num;')" ||
+  fail "Could not read the database migration state."
+[[ -n "${expected_heads}" && "${expected_heads}" == "${applied_heads}" ]] ||
+  fail "The database migration state does not match the repository migration heads."
+
+printf '\n[7/8] Seeding demo data...\n'
+compose run --rm --no-deps backend python -m flask --app run seed-demo ||
+  fail "The existing demo seeder failed."
+seed_check="$(
+  database_query "
+    SELECT
+      (SELECT count(*) FROM users
+        WHERE email ~ '^student([1-9]|[1-9][0-9]|100)@example[.]com$'
+          AND role = 'student') = 100
+      AND (SELECT count(*) FROM users
+        WHERE email ~ '^instructor[1-5]@example[.]com$'
+          AND role = 'instructor') = 5
+      AND (SELECT count(*) FROM courses c
+        JOIN users u ON u.id = c.instructor_id
+        JOIN projects p ON p.course_id = c.id
+        WHERE c.name LIKE 'Course %'
+          AND c.academic_year = '2025/2026'
+          AND u.email ~ '^instructor[1-5]@example[.]com$') >= 10;
+  "
+)" || fail "Could not verify the seeded demo records."
+[[ "${seed_check}" == "t" ]] ||
+  fail "The expected 100 students, 5 instructors, and 10 demo courses with projects are missing."
+
+printf '\n[8/8] Starting and verifying the complete application...\n'
+compose up -d --wait --wait-timeout 300 ||
+  fail "One or more application services did not become healthy."
+running_services="$(compose ps --status running --services)"
+for service in postgres vault vault-agent backend frontend waf; do
+  if ! grep -Fxq "${service}" <<<"${running_services}"; then
+    fail "Required Docker Compose service '${service}' is not running."
+  fi
+done
+
+schema_check="$(
+  database_query "
+    SELECT
+      to_regclass('public.users') IS NOT NULL
+      AND to_regclass('public.courses') IS NOT NULL
+      AND to_regclass('public.projects') IS NOT NULL
+      AND to_regclass('public.teams') IS NOT NULL
+      AND to_regclass('public.tasks') IS NOT NULL
+      AND EXISTS (SELECT 1 FROM alembic_version);
+  "
+)" || fail "Could not verify the migrated database schema."
+[[ "${schema_check}" == "t" ]] ||
+  fail "The database is missing one or more required application tables."
+
+curl --noproxy '*' --fail --silent --show-error --max-time 15 "${WAF_ORIGIN}/api/healthz" >/dev/null ||
+  fail "The backend health endpoint did not pass through the gateway."
+curl --noproxy '*' --fail --silent --show-error --max-time 15 "${WAF_ORIGIN}/" >/dev/null ||
+  fail "The frontend did not respond through the gateway."
+compose exec -T backend python - <<'PY' ||
+  fail "Vault Agent authentication or backend secret access failed."
+import os
+import hvac
+
+client = hvac.Client(url=os.environ["VAULT_AGENT_ADDR"])
+secret = client.secrets.kv.v2.read_secret_version(
+    mount_point="secret", path="ft-transcendence/backend"
+)["data"]["data"]
+required = ("SECRET_KEY", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD")
+if any(not secret.get(key) for key in required):
+    raise SystemExit("Required backend secret is missing")
+PY
+
+printf '\n==========================================\n'
+printf '       SETUP COMPLETED SUCCESSFULLY\n'
+printf '==========================================\n\n'
+printf 'Frontend:       %s/\n' "${WAF_ORIGIN}"
+printf 'Backend health: %s/api/healthz\n' "${WAF_ORIGIN}"
+printf 'Database:       PostgreSQL (private Compose network)\n\n'
+printf 'Demo accounts (local evaluation only):\n'
+printf '  Instructor:   instructor1@example.com\n'
+printf '  Student:      student1@example.com\n'
+printf '  Password:     Password123!\n'
+printf '  Note:         The demo seeder does not create an admin account.\n\n'
+printf 'To stop the application without removing data:\n'
+printf '  docker compose down\n\n'
+printf 'To view logs:\n'
+printf '  docker compose logs -f\n\n'
+printf '==========================================\n'

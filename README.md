@@ -12,6 +12,7 @@ A full-stack web application designed to help university students find suitable 
 * [Project Structure](#project-structure)
 * [Prerequisites](#prerequisites)
 * [Getting Started](#getting-started)
+* [First-Time Evaluator Setup](#first-time-evaluator-setup)
 * [Environment Variables](#environment-variables)
 * [Backend Setup](#backend-setup)
 * [Frontend Setup](#frontend-setup)
@@ -307,6 +308,75 @@ Makefile
 README.md
 ```
 
+## First-Time Evaluator Setup
+
+The setup script builds and starts the complete application, waits for Docker
+health checks, applies the repository's Alembic migrations, and runs the
+existing idempotent demo seeder. It preserves any existing `.env` and database
+volumes.
+
+Prerequisites:
+
+* Docker Engine or Docker Desktop with the Docker Compose plugin, running and
+  accessible to your user.
+* A writable home directory for the host-only Vault recovery file.
+* Bash and `curl`, plus either `ss` (iproute2) or `lsof` for checking the
+  configured web port.
+* Internet access on the first run to download base and service images.
+
+From the repository root, run:
+
+```bash
+bash scripts/evaluator-setup.sh
+```
+
+The application is served through the local gateway at the URL printed by the
+script (default: `http://localhost:8080`). The backend health endpoint is
+available at `/api/healthz` on that origin. Microsoft sign-in and roster sync
+are optional and are not configured by default.
+
+The existing demo seeder creates instructor and student accounts; it does not
+create an admin account. Demo credentials:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Instructor | `instructor1@example.com` | `Password123!` |
+| Student | `student1@example.com` | `Password123!` |
+
+These are local evaluation credentials only. The seeder resets the passwords
+for its demo accounts each time it runs.
+
+Useful commands from the repository root:
+
+```bash
+docker compose logs -f             # Follow service logs
+docker compose down                # Stop services; preserve database and Vault data
+bash scripts/evaluator-setup.sh    # Start/restart with Vault recovery and checks
+```
+
+Do not use `docker compose down -v` if you want to keep evaluator data. For a
+port conflict, change `WAF_HTTP_PORT` in `.env` and set `WAF_PUBLIC_ORIGIN` to
+the matching local URL before rerunning the setup script. The script checks
+that these ports agree. If startup fails, review the displayed redacted
+Compose logs; the script never resets or drops the database. Existing Vault
+or PostgreSQL volumes retain their credentials and data across reruns.
+
+If Vault was restarted independently or the host restarted, rerun
+`bash scripts/evaluator-setup.sh` before using the application. The setup
+explicitly reruns the idempotent `vault-init` step to unseal Vault and restore
+the Vault Agent and backend.
+
+The setup stores first-run Vault recovery material at
+`~/.local/share/ft_transcendence/vault-recovery.json` with restrictive
+permissions, outside the repository. If an existing installation has legacy
+recovery material in its Docker credential volume, setup imports it only when
+the host file is absent and does not overwrite either copy. A sealed,
+initialized Vault with no usable recovery material stops safely; restore the
+original three unseal shares rather than reinitializing or deleting volumes.
+If the default recovery file is known to belong to a different Vault, preserve
+it and set `EVALUATOR_VAULT_RECOVERY_DIR` to a separate protected directory
+containing the correct original initialization JSON before rerunning setup.
+
 ---
 
 # Environment Variables
@@ -356,10 +426,9 @@ private Compose networking.
 `DATABASE_URL` is only for local, non-Compose backend runs; Compose does not
 pass it to Flask.
 
-For Compose, keep passwords, API keys, `SECRET_KEY`, and other application
-secrets in Vault or the protected credential files described in the Vault
-section below, not in `.env`. Never commit real passwords, API keys, tokens,
-or other secrets.
+For Compose, the backend reads application secrets from Vault; do not put
+passwords, API keys, `SECRET_KEY`, or other secrets in `.env`. Never commit
+real passwords, API keys, tokens, or other secrets.
 
 When running Flask outside Compose/Vault, set `SECRET_KEY` in your ignored
 local `.env` to a unique random value of at least 32 characters. The backend
@@ -628,179 +697,57 @@ Flask.
 
 ### Prepare local configuration
 
-Create `.env` for non-secret Compose settings:
+For first-time evaluation, use the [evaluator setup](#first-time-evaluator-setup).
+It creates `.env` from `.env.example` only when `.env` is absent and leaves an
+existing file unchanged. Do not place application secrets in `.env`.
 
-```bash
-cp -n .env.example .env
-```
-
-If migrating an existing `.env`, remove its old `SECRET_KEY`,
-`POSTGRES_PASSWORD`, and `MICROSOFT_CLIENT_SECRET` entries after moving their
-values to the protected files and Vault secret described below.
-
-For Compose, PostgreSQL reads its password from a protected host file, not
-`.env` or a container environment variable. Create a file containing only the
-password, with no trailing spaces or quotes:
-
-```bash
-umask 077
-install -d -m 700 vault/credentials
-vi vault/credentials/postgres-password
-chmod 600 vault/credentials/postgres-password
-```
-
-If the PostgreSQL data volume already exists, use the password currently
-configured in that database (typically the old `.env` value). The image does
-not reset credentials on an initialized data volume; change the database
-password in PostgreSQL before updating the protected file and Vault secret.
-Set `VAULT_AGENT_UID` and `VAULT_AGENT_GID` in `.env` to the host user's
-numeric IDs (`id -u` and `id -g`) so the non-root Vault Agent process can read
-the owner-only AppRole files.
-
-The PostgreSQL container reads this file through a read-only mount using
-`POSTGRES_PASSWORD_FILE`. It is ignored by Git. The Compose backend does not
-receive `.env`; secret values are fetched from Vault at startup. Keep
-`SECRET_KEY`, PostgreSQL credentials, and `MICROSOFT_CLIENT_SECRET` (when
-Microsoft sign-in is used) in Vault, not `.env`.
+The Compose `vault-init` service generates the PostgreSQL password and Flask
+`SECRET_KEY`, stores them in Vault, and writes PostgreSQL's password file into
+the dedicated Docker-managed `postgres_credentials` volume. PostgreSQL mounts
+only that password file, not Vault's initialization material or backend
+AppRole credentials. On existing installations, the initializer copies the
+password from the legacy `vault_credentials` volume when the new volume is
+empty, preserving the existing database credential. No host-side credential
+file is needed. `VAULT_AGENT_UID` and `VAULT_AGENT_GID` control ownership of
+the AppRole credential files inside `vault_credentials`.
 
 ### Start, initialize, and unseal Vault
 
-Start Vault:
+The evaluator setup starts Vault and runs `vault-init` automatically. The
+initializer checks Vault's status before acting: it initializes only a
+genuinely uninitialized Vault, saves the resulting recovery material outside
+the repository, and never replaces an existing recovery file. An initialized,
+sealed Vault is unsealed only with existing recovery material. If that
+material is missing or rejected, setup stops without resetting Vault or
+deleting data; restore the original three unseal shares. The persistent
+`vault_data` and `vault_credentials` volumes are preserved.
+
+The Vault service retains `IPC_LOCK` and an unlimited memlock ulimit so Vault
+can lock memory. This environment uses Snap-packaged Docker, whose AppArmor
+profile rejects `no-new-privileges` for Vault/Vault Agent, so that option is
+intentionally omitted from those services. Do not treat this host-specific
+compatibility exception as a general production recommendation.
 
 ```bash
-docker compose pull vault
-docker compose up -d vault
-docker compose exec vault vault version
+docker compose exec -e VAULT_ADDR=http://127.0.0.1:8200 vault vault status
+docker compose exec vault-agent vault status -address=http://127.0.0.1:8100
 ```
-
-On the first start only, initialize Vault:
-
-```bash
-docker compose exec vault vault operator init -key-shares=5 -key-threshold=3
-```
-
-Initialization creates the encryption material, saves the initialized state,
-and outputs unseal key shares plus an initial root token. Store the root token
-in a trusted, access-controlled password manager or equivalent offline
-administrative secret store. Protect each unseal share and distribute shares
-to separate trusted custodians. Never put these in `.env`, source code,
-Dockerfiles, application environment variables, shell commands, logs, or
-screenshots.
-
-Initialization does not unseal Vault. Unsealing supplies enough key shares to
-reconstruct the encryption key in memory and make Vault operational. For the
-configured threshold of three, run this command three times and enter a
-different share at each prompt:
-
-```bash
-docker compose exec -it vault vault operator unseal
-```
-
-Check the state:
-
-```bash
-docker compose exec vault vault status
-```
-
-After a container or host restart, Vault retains data in `vault_data` but
-starts sealed; unseal it again. Never initialize an already initialized
-volume.
 
 ### Configure KV v2 and the backend AppRole
 
-Log in interactively as an administrator. Enter the token at the prompt; do
-not add it to Compose or Flask environment variables:
-
-```bash
-docker compose exec -it vault vault login -address=http://127.0.0.1:8200
-```
-
-Enable the KV version 2 engine, upload the restrictive policy, enable AppRole,
-and create the backend role:
-
-```bash
-docker compose exec vault vault secrets enable -address=http://127.0.0.1:8200 -path=secret kv-v2
-docker compose exec -T vault vault policy write -address=http://127.0.0.1:8200 ft-transcendence-backend - < vault/policies/backend.hcl
-docker compose exec vault vault auth enable -address=http://127.0.0.1:8200 approle
-docker compose exec vault vault write -address=http://127.0.0.1:8200 auth/approle/role/ft-transcendence-backend token_policies=ft-transcendence-backend token_no_default_policy=true token_type=service token_ttl=15m token_max_ttl=1h token_num_uses=0 secret_id_ttl=720h secret_id_num_uses=0
-```
-
-The policy is [vault/policies/backend.hcl](vault/policies/backend.hcl). It
-grants only `read` on the KV v2 data endpoint
-`secret/data/ft-transcendence/backend`, plus `update` only on
-`auth/token/renew-self` so Vault Agent can renew its own token. It grants no
-secret write, list, delete, metadata, admin, or root permissions. The role has
-no default policy. Service tokens are renewable, start with a 15-minute TTL,
-have unlimited uses, and have a 1-hour maximum TTL; Vault Agent renews them
-and re-authenticates when necessary. The Secret ID expires after 30 days and
-is reusable so Agent can re-authenticate. Rotate it before expiry.
+The initializer enables KV v2, installs the policy in
+[vault/policies/backend.hcl](vault/policies/backend.hcl), and provisions the
+restricted AppRole used by Vault Agent. The backend can read the
+`secret/ft-transcendence/backend` secret through the private Agent network; it
+does not receive Vault tokens or `.env` values.
 
 ### Put backend secrets in Vault and provision AppRole files
 
-Create a protected JSON file using a local editor. It should contain only
-values Flask actually uses: the session `SECRET_KEY`, PostgreSQL database,
-username and password, and (if Microsoft sign-in is configured) the
-Microsoft client secret. The PostgreSQL password must match
-`vault/credentials/postgres-password`. Use a unique random `SECRET_KEY` of at
-least 32 characters. Do not pass secret values as shell arguments.
-
-```bash
-umask 077
-vi vault/credentials/backend-secrets.json
-chmod 600 vault/credentials/backend-secrets.json
-```
-
-Expected JSON shape:
-
-```json
-{
-  "SECRET_KEY": "<unique-random-value>",
-  "POSTGRES_DB": "team_platform",
-  "POSTGRES_USER": "postgres",
-  "POSTGRES_PASSWORD": "<same-value-as-postgres-password-file>",
-  "MICROSOFT_CLIENT_SECRET": "<omit-if-not-used>"
-}
-```
-
-Stream the secret file to Vault over stdin. It is not included in the Docker
-image:
-
-```bash
-docker compose exec -T vault vault kv put -address=http://127.0.0.1:8200 -mount=secret ft-transcendence/backend @/dev/stdin < vault/credentials/backend-secrets.json
-```
-
-Create protected host files for the Agent. The Role ID identifies the role;
-the Secret ID is a sensitive login credential. Both files are ignored by Git,
-protected by host file permissions, and mounted read-only. The Secret ID stays
-on the host for Agent re-authentication, so protect the host and rotate the
-ID before its 30-day expiry.
-
-```bash
-umask 077
-install -d -m 700 vault/credentials
-docker compose exec -T vault vault read -address=http://127.0.0.1:8200 -field=role_id auth/approle/role/ft-transcendence-backend/role-id > vault/credentials/backend-role-id
-docker compose exec -T vault vault write -address=http://127.0.0.1:8200 -f -field=secret_id auth/approle/role/ft-transcendence-backend/secret-id > vault/credentials/backend-secret-id
-chmod 600 vault/credentials/backend-role-id vault/credentials/backend-secret-id
-```
-
-The Agent configuration is [vault/agent.hcl](vault/agent.hcl). Its proxy
-forces the AppRole token onto requests, so callers cannot supply a different
-token to bypass the role's restrictions. Its listener is reachable only over
-the private backend-to-Agent network.
-
-Start the full stack after the password and AppRole files exist:
-
-```bash
-docker compose up -d --build
-docker compose ps
-```
-
-The backend reads `secret/ft-transcendence/backend` (KV v2 API path
-`secret/data/ft-transcendence/backend`) through Vault Agent at startup and
-fails explicitly if Vault is unavailable or required values are missing. To
-change values, update the KV secret and restart the backend. Remove the local
-`backend-secrets.json` after successful upload using an appropriate secure
-local cleanup procedure.
+No manual secret files or Vault setup commands are needed for local
+evaluation. Microsoft sign-in and roster sync are optional; enabling them
+requires an Entra app registration and a `MICROSOFT_CLIENT_SECRET` stored in
+the Vault backend secret. The default local setup does not create that
+integration.
 
 ### Verify allowed and denied access
 
@@ -838,16 +785,14 @@ PY
 
 ### Local Compose security limitations
 
-Compose file-backed mounts are not an encrypted secrets manager: host root
-and Docker administrators can read mounted files, and anyone able to control
-the Docker daemon can inspect or enter containers. Protect the host account
-and disk, keep `vault/credentials/` out of unprotected backups, and do not
-treat `.gitignore` as encryption. The Agent's unencrypted HTTP listener is
-limited to its private internal Docker network; do not publish it, attach
-untrusted containers to that network, or use this lab topology as a production
-boundary. Protect Vault's data volume and unseal-share backups too. Production
-deployments should use TLS, a production-grade storage/seal design, and
-managed workload identity.
+Vault and credentials are stored in Docker-managed named volumes, not in
+`.env` or a host `vault/credentials/` directory. Docker administrators can
+still inspect volumes and containers, so this is not an encrypted secrets
+manager or a production boundary. The local initializer stores Vault's
+initialization material in its credential volume for automatic restart; use a
+production-grade seal and backup design for real deployments. The Agent's
+unencrypted HTTP listener is limited to its private Compose network; do not
+publish it or attach untrusted containers to that network.
 
 Inspect WAF and audit logs (the Docker log driver rotates WAF logs):
 
@@ -879,12 +824,6 @@ docker compose logs <service-name>
 ```
 
 Stop the services:
-
-```bash
-docker compose down
-```
-
-Stop the services and remove associated containers:
 
 ```bash
 docker compose down
@@ -1310,21 +1249,24 @@ pip install -r requirements.txt
 
 ## PostgreSQL connection errors
 
-Check that the database container is running:
+Check the Compose services involved in database startup:
 
 ```bash
-docker compose ps
+docker compose ps postgres vault vault-init vault-agent backend
 ```
 
-Check PostgreSQL logs:
+Check their recent logs:
 
 ```bash
-docker compose logs <postgres-service-name>
+docker compose logs --tail=80 postgres vault vault-init vault-agent backend
 ```
 
-Check your `.env` configuration.
-
-Make sure the PostgreSQL host, port, username, password, and database name match the Docker configuration.
+PostgreSQL is only reachable on the private Compose network. Its password and
+the backend's database settings are provisioned through Vault; do not add a
+database password to `.env` or delete the `postgres_data` and
+`vault_credentials` volumes. If the first setup was interrupted, rerun
+`bash scripts/evaluator-setup.sh`; it reapplies migrations without resetting
+existing records.
 
 ---
 
