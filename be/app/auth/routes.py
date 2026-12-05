@@ -128,7 +128,11 @@ def login():
         or not user.password_hash
         or not check_password_hash(user.password_hash, password)
     ):
-        return jsonify({"message": "Wrong email or password"}), 401
+        return jsonify({
+            "authenticated": False,
+            "message": "Wrong email or password",
+            "csrf_token": get_csrf_token(),
+        }), 200
 
     csrf_token = start_user_session(user)
     return jsonify({

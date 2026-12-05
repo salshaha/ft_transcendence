@@ -72,13 +72,21 @@ class PasswordLoginTests(unittest.TestCase):
         )
 
     def test_password_login_rejects_wrong_password_and_missing_user(self):
-        self.assertEqual(
-            self.login(self.email, "WrongPassword123!").status_code, 401
-        )
-        self.assertEqual(
-            self.login("missing-login@example.com", self.password).status_code,
-            401,
-        )
+        wrong_response = self.login(self.email, "WrongPassword123!")
+        self.assertEqual(wrong_response.status_code, 200)
+        wrong_body = wrong_response.get_json()
+        self.assertFalse(wrong_body["authenticated"])
+        self.assertEqual(wrong_body["message"], "Wrong email or password")
+        self.assertTrue(wrong_body["csrf_token"])
+        self.assertIsNone(self.client.get("/api/auth/session").get_json()["user"])
+
+        missing_response = self.login("missing-login@example.com", self.password)
+        self.assertEqual(missing_response.status_code, 200)
+        missing_body = missing_response.get_json()
+        self.assertFalse(missing_body["authenticated"])
+        self.assertEqual(missing_body["message"], "Wrong email or password")
+        self.assertTrue(missing_body["csrf_token"])
+        self.assertEqual(wrong_body["message"], missing_body["message"])
 
     def test_password_login_normalizes_email_whitespace(self):
         response = self.login(f"  {self.email}  ", self.password)

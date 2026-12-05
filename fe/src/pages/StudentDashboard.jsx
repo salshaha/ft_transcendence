@@ -738,6 +738,8 @@ function CourseProjectPage({
           <ProjectSubmission
             teamId={myProjectTeam?.id || null}
             project={project}
+            canSubmit={myProjectTeam?.can_submit}
+            submitBlockedReason={myProjectTeam?.submit_blocked_reason}
             onSubmitted={onSubmissionChanged}
           />
 

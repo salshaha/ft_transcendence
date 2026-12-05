@@ -279,6 +279,8 @@ def serialize_team(team, viewer_id=None):
         can_join, join_reason = False, "Not signed in"
         can_switch, switch_reason = False, "Not signed in"
         can_leave, leave_reason = False, "Not signed in"
+
+    submission_allowed, submission_blocked_reason = can_submit(viewer_id, team)
     return {
         "id": team.id,
         "name": team.name,
@@ -292,6 +294,8 @@ def serialize_team(team, viewer_id=None):
         "switch_blocked_reason": switch_reason,
         "can_leave": can_leave,
         "leave_blocked_reason": leave_reason,
+        "can_submit": submission_allowed,
+        "submit_blocked_reason": submission_blocked_reason,
         "membership_locked": restriction is not None,
         "membership_locked_reason": restriction,
         "project": {

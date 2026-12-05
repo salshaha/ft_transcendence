@@ -402,6 +402,29 @@ class CollaborationAndSubmissionTests(unittest.TestCase):
         )
         self.assertIn("pdf", project["submission_file_rules"]["accepted_extensions"])
 
+    def test_submission_minimum_team_size_guard(self):
+        response = self.carol.post(
+            f"/api/student/teams/{self.team_b_id}/submission",
+            data={"file": (io.BytesIO(PDF_BYTES), "small-team.pdf", "application/pdf")},
+            content_type="multipart/form-data",
+            headers=self.carol_headers,
+        )
+        self.assertEqual(response.status_code, 400, response.get_data(as_text=True))
+        self.assertIn("at least 2 members before submission", response.get_json()["message"])
+
+        teams_response = self.carol.get(
+            f"/api/student/courses/{self.course_id}/teams?project_id={self.project_id}",
+            headers=self.carol_headers,
+        )
+        self.assertEqual(teams_response.status_code, 200)
+        data = teams_response.get_json()
+        self.assertIsNotNone(data["my_team"])
+        self.assertFalse(data["my_team"]["can_submit"])
+        self.assertIn(
+            "at least 2 members before submission",
+            data["my_team"]["submit_blocked_reason"],
+        )
+
     def test_submitted_team_reports_leave_locked(self):
         response = self.bob.post(
             f"/api/student/teams/{self.team_a_id}/submission",

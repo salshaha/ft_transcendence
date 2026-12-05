@@ -7,7 +7,13 @@ import { API_URL } from "../../services/apiClient";
 import { saveFileBlob } from "../../services/instructorService";
 import * as studentService from "../../services/studentService";
 
-export default function ProjectSubmission({ teamId, project, onSubmitted }) {
+export default function ProjectSubmission({
+  teamId,
+  project,
+  onSubmitted,
+  canSubmit = true,
+  submitBlockedReason = null,
+}) {
   const [submission, setSubmission] = useState(null);
   const [loading, setLoading] = useState(Boolean(teamId));
   const [error, setError] = useState("");
@@ -91,6 +97,10 @@ export default function ProjectSubmission({ teamId, project, onSubmitted }) {
   async function handleSubmit(event) {
     event.preventDefault();
     if (!file || uploading || uploadingRef.current || !teamId) return;
+    if (!canSubmit) {
+      setError(submitBlockedReason || "Your team cannot submit yet.");
+      return;
+    }
     const validation = validateSelected(file);
     if (validation) {
       setError(validation);
@@ -312,7 +322,7 @@ export default function ProjectSubmission({ teamId, project, onSubmitted }) {
               <button
                 type="submit"
                 disabled={
-                  uploading || !file || deadlinePassed || Boolean(validateSelected(file))
+                  uploading || !file || !canSubmit || deadlinePassed || Boolean(validateSelected(file))
                 }
                 className="rounded-lg bg-[#135D66] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#003C43] disabled:cursor-not-allowed disabled:opacity-60"
               >
@@ -325,6 +335,11 @@ export default function ProjectSubmission({ teamId, project, onSubmitted }) {
               {deadlinePassed && (
                 <span className="text-[11px] font-semibold text-[#a94646]">
                   The deadline has passed. Late submissions are not allowed.
+                </span>
+              )}
+              {!canSubmit && submitBlockedReason && (
+                <span className="text-[11px] font-semibold text-[#a94646]">
+                  {submitBlockedReason}
                 </span>
               )}
             </div>

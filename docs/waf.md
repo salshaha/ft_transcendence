@@ -137,8 +137,9 @@ with `403` and logged by CRS. In local testing they matched rule families
 942100 (SQLi), 941100 (XSS), 930100/930110 (LFI), 932 (RCE), and 920270
 (protocol). `TRACE` is not in the allowed-method list and currently returns
 `405` from the upstream app; do not treat that status as a ModSecurity block.
-An intentionally unknown login should reach Flask and return `401`, not be
-rejected by CRS. A valid registration in a test database should return `201`.
+An intentionally unknown login should reach Flask and return `200` with
+`authenticated: false`, not be rejected by CRS. A valid registration in a test
+database should return `201`.
 
 To check login-shaped JSON and normal CSRF handling without a valid account:
 
