@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Modal from "./Modal"
 import { getInstructorProjectTeams } from "../../services/instructorService"
 import { createTask } from "../../services/taskService"
@@ -14,6 +14,7 @@ export default function TaskCreateModal({ projects, onClose, onCreated }) {
   const [dueDate, setDueDate] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const busyRef = useRef(false)
 
   useEffect(() => {
     let active = true
@@ -37,6 +38,8 @@ export default function TaskCreateModal({ projects, onClose, onCreated }) {
 
   async function submit(event) {
     event.preventDefault()
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError("")
     try {
@@ -52,6 +55,7 @@ export default function TaskCreateModal({ projects, onClose, onCreated }) {
     } catch (requestError) {
       setError(requestError.message)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }

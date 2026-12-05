@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import SettingsPage from "../components/SettingsPage"
 import FilePreviewModal from "../components/instructor/FilePreviewModal"
 import GradeManagement from "../components/instructor/GradeManagement"
@@ -432,6 +432,8 @@ export default function FigmaInstructorDashboard({ dashboard, onLogout, onReques
   const [formCoursesError, setFormCoursesError] = useState("")
   const [notice, setNotice] = useState("")
   const [savingProject, setSavingProject] = useState(false)
+  const savingProjectRef = useRef(false)
+  const syncingMicrosoftCoursesRef = useRef(false)
   const [selectedCourse, setSelectedCourse] = useState(null)
   const [courseStudentsVisible, setCourseStudentsVisible] = useState(false)
   const [courseTeams, setCourseTeams] = useState([])
@@ -824,6 +826,8 @@ export default function FigmaInstructorDashboard({ dashboard, onLogout, onReques
       return
     }
 
+    if (savingProjectRef.current) return;
+    savingProjectRef.current = true;
     setSavingProject(true)
     const payload = {
       ...fields,
@@ -863,7 +867,8 @@ export default function FigmaInstructorDashboard({ dashboard, onLogout, onReques
       }
       setProjectError(describeRequestError(error, "Unable to save the project."))
     } finally {
-      setSavingProject(false)
+      savingProjectRef.current = false;
+      setSavingProject(false);
     }
   }
 
@@ -889,11 +894,14 @@ export default function FigmaInstructorDashboard({ dashboard, onLogout, onReques
     } catch (error) {
       setProjectError(error.message)
     } finally {
-      setSavingProject(false)
+      savingProjectRef.current = false;
+      setSavingProject(false);
     }
   }
 
   async function syncMicrosoftClasses() {
+    if (syncingMicrosoftCoursesRef.current) return;
+    syncingMicrosoftCoursesRef.current = true;
     setSyncingMicrosoftCourses(true)
     setMicrosoftSyncMessage("")
     setMicrosoftSyncError("")
@@ -907,7 +915,8 @@ export default function FigmaInstructorDashboard({ dashboard, onLogout, onReques
     } catch (error) {
       setMicrosoftSyncError(error.message)
     } finally {
-      setSyncingMicrosoftCourses(false)
+      syncingMicrosoftCoursesRef.current = false;
+      setSyncingMicrosoftCourses(false);
     }
   }
 

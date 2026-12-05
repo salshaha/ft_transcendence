@@ -7,7 +7,7 @@ const COLUMNS = [
   { status: "done", label: "Done" },
 ];
 
-export default function TaskKanbanBoard({ tasks, loading, onOpen, onMove }) {
+export default function TaskKanbanBoard({ tasks, loading, onOpen, onMove, updatingTaskId = null }) {
   function handleDrop(event, status) {
     event.preventDefault();
     const taskId = Number(event.dataTransfer.getData("text/plain"));
@@ -106,6 +106,7 @@ export default function TaskKanbanBoard({ tasks, loading, onOpen, onMove }) {
                       <select
                         aria-label={`Move ${task.title} to another column`}
                         value={task.status}
+                        disabled={task.id === updatingTaskId}
                         onClick={(event) => event.stopPropagation()}
                         onChange={(event) => onMove(task, event.target.value)}
                         className="theme-control rounded-md border px-1.5 py-1 text-[10px] font-semibold text-[#135D66]"

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   saveInstructorGrade,
   setInstructorGradePublished,
@@ -25,6 +25,7 @@ export default function SubmissionGradeEditor({
   const [feedback, setFeedback] = useState("")
   const [published, setPublished] = useState(false)
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
 
@@ -74,6 +75,8 @@ export default function SubmissionGradeEditor({
     ) {
       return
     }
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true)
     setError("")
     setNotice("")
@@ -94,7 +97,8 @@ export default function SubmissionGradeEditor({
     } catch (requestError) {
       setError(requestError.message)
     } finally {
-      setBusy(false)
+      busyRef.current = false;
+      setBusy(false);
     }
   }
 
@@ -108,6 +112,8 @@ export default function SubmissionGradeEditor({
     ) {
       return
     }
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true)
     setError("")
     setNotice("")
@@ -118,7 +124,8 @@ export default function SubmissionGradeEditor({
     } catch (requestError) {
       setError(requestError.message)
     } finally {
-      setBusy(false)
+      busyRef.current = false;
+      setBusy(false);
     }
   }
 

@@ -116,4 +116,40 @@ describe("ProjectSubmission", () => {
       expect(screen.getByRole("alert").textContent).toContain("exceeds the 2 MB limit"),
     );
   });
+
+  it("does not submit when the backend blocks submission", async () => {
+    const { container } = render(
+      <ProjectSubmission
+        teamId={5}
+        project={project}
+        canSubmit={false}
+        submitBlockedReason="Your team needs at least 2 members before submission."
+      />,
+    );
+    chooseFile(container, "project.pdf");
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("Your team needs at least 2 members before submission."),
+      ).toBeTruthy(),
+    );
+    expect(submitTeamProject).not.toHaveBeenCalled();
+  });
+
+  it("sends only one submission request when double-clicked while allowed", async () => {
+    submitTeamProject.mockImplementation(async (_teamId, _file, onProgress) => {
+      onProgress(50);
+      return submissionPayload("final.pdf");
+    });
+
+    const { container } = render(<ProjectSubmission teamId={5} project={project} />);
+    await waitFor(() => expect(getTeamSubmission).toHaveBeenCalledWith(5));
+    chooseFile(container, "project.pdf");
+
+    const submitButton = screen.getByText("Submit project");
+    fireEvent.click(submitButton);
+    fireEvent.click(submitButton);
+    await waitFor(() => expect(screen.getByText(/submitted successfully/i)).toBeTruthy());
+    expect(submitTeamProject).toHaveBeenCalledTimes(1);
+  });
 });

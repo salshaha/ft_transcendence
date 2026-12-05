@@ -9,7 +9,11 @@ export function useAuth() {
     setIsLoading(true);
     setError("");
     try {
-      return await (mode === "login" ? loginUser(credentials) : registerUser(credentials));
+      const result = await (mode === "login" ? loginUser(credentials) : registerUser(credentials));
+      if (mode === "login" && result?.authenticated === false) {
+        throw new Error(result.message);
+      }
+      return result;
     } catch (requestError) {
       setError(requestError.message);
       return null;

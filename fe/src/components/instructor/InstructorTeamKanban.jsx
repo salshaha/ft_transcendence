@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { getInstructorGradeAudit, saveInstructorGrade } from "../../services/instructorService"
 import { formatDate, statusTone } from "./formatters"
 import Modal from "./Modal"
@@ -67,6 +67,7 @@ export default function InstructorTeamKanban({
 }) {
   const [gradeEditor, setGradeEditor] = useState(null)
   const [gradeSaving, setGradeSaving] = useState(false)
+  const gradeSavingRef = useRef(false)
   const [gradeError, setGradeError] = useState("")
   const [gradeNotice, setGradeNotice] = useState("")
   const [history, setHistory] = useState(null)
@@ -115,6 +116,8 @@ export default function InstructorTeamKanban({
       return
     }
 
+    if (gradeSavingRef.current) return;
+    gradeSavingRef.current = true;
     setGradeSaving(true)
     setGradeError("")
     try {
@@ -135,7 +138,8 @@ export default function InstructorTeamKanban({
     } catch (requestError) {
       setGradeError(requestError.message)
     } finally {
-      setGradeSaving(false)
+      gradeSavingRef.current = false;
+      setGradeSaving(false);
     }
   }
 

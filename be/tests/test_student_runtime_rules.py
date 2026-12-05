@@ -194,6 +194,10 @@ class StudentRuntimeRulesTests(unittest.TestCase):
         data = response.get_json()
         self.assertEqual(data["project"]["id"], 900)
         self.assertEqual([team["id"] for team in data["teams"]], [900, 901])
+        self.assertIsNotNone(data["my_team"])
+        self.assertEqual(data["my_team"]["id"], 900)
+        self.assertFalse(data["can_create_team"])
+        self.assertTrue(data["my_team"]["can_leave"])
 
     def test_switch_team_moves_single_project_membership(self):
         headers = self.authenticate(self.alice_id)

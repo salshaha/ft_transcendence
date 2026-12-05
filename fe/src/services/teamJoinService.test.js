@@ -60,4 +60,38 @@ describe("team join service", () => {
     expect(switchStudentTeam).toHaveBeenCalledWith(11);
     expect(joinStudentTeam).not.toHaveBeenCalled();
   });
+
+  it("blocks a switch when the backend reports can_switch false", async () => {
+    const { teamJoinBlock } = await import("./teamJoinService");
+    const result = teamJoinBlock({
+      id: 3,
+      requires_leave_current_team: true,
+      can_switch: false,
+      switch_blocked_reason: "This team has already submitted the project.",
+    });
+
+    expect(result).toEqual({
+      blocked: true,
+      reason: "This team has already submitted the project.",
+    });
+  });
+
+  it("blocks a join when the backend reports can_join false", async () => {
+    const { teamJoinBlock } = await import("./teamJoinService");
+    const result = teamJoinBlock({
+      id: 4,
+      can_join: false,
+      join_blocked_reason: "Team is full",
+    });
+
+    expect(result).toEqual({ blocked: true, reason: "Team is full" });
+  });
+
+  it("allows a join when the backend reports can_join true", async () => {
+    const { teamJoinBlock } = await import("./teamJoinService");
+    expect(teamJoinBlock({ id: 5, can_join: true })).toEqual({
+      blocked: false,
+      reason: null,
+    });
+  });
 });

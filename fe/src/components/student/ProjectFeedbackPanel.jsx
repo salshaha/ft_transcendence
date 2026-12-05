@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatDate } from "../instructor/formatters";
 import { useRealtimeEvent } from "../../hooks/useTeamRealtime";
 import {
@@ -11,7 +11,6 @@ export default function ProjectFeedbackPanel({
   project,
   teamId,
   teammates = [],
-  currentUserId,
 }) {
   const [grades, setGrades] = useState([]);
   const [feedbackItems, setFeedbackItems] = useState([]);
@@ -22,6 +21,7 @@ export default function ProjectFeedbackPanel({
   const [rating, setRating] = useState("");
   const [comment, setComment] = useState("");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [message, setMessage] = useState("");
   const [submitError, setSubmitError] = useState("");
 
@@ -30,18 +30,12 @@ export default function ProjectFeedbackPanel({
   const minRating = Number(rules.min_rating) || 1;
   const maxRating = Number(rules.max_rating) || 5;
   const maxLength = Number(rules.max_feedback_length) || 2000;
-  const deadlinePassed = Boolean(
-    project?.deadline && new Date(project.deadline).getTime() <= Date.now(),
-  );
-  const feedbackAvailable =
-    project?.peer_feedback_available === undefined
-      ? deadlinePassed
-      : Boolean(project.peer_feedback_available);
+  const feedbackAvailable = Boolean(project?.peer_feedback_available);
   const eligibleTeammates = teammates.filter(
     (member) =>
       member.id &&
       !member.is_viewer &&
-      Number(member.id) !== Number(currentUserId),
+      member.can_submit_peer_feedback === true,
   );
   const grade = grades.find((item) => item.project_id === projectId);
   const selectedItem = feedbackItems.find(
@@ -95,7 +89,7 @@ export default function ProjectFeedbackPanel({
 
   async function handleSubmit(event) {
     event.preventDefault();
-    if (!selectedId || saving) return;
+    if (!selectedId || saving || savingRef.current) return;
     const numericRating = Number(rating);
     const trimmedComment = String(comment || "").trim();
     if (
@@ -115,6 +109,7 @@ export default function ProjectFeedbackPanel({
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     setSubmitError("");
     setMessage("");
@@ -134,6 +129,7 @@ export default function ProjectFeedbackPanel({
     } catch (error) {
       setSubmitError(error.message || "Unable to save peer feedback.");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
