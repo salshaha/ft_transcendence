@@ -36,9 +36,24 @@ const endedProject = {
 };
 
 const teammates = [
-  { id: 2, name: "Bob Teammate", is_viewer: false },
-  { id: 3, name: "Carol Teammate", is_viewer: false },
-  { id: 4, name: "Alice Self", is_viewer: true },
+  {
+    id: 2,
+    name: "Bob Teammate",
+    is_viewer: false,
+    can_submit_peer_feedback: true,
+  },
+  {
+    id: 3,
+    name: "Carol Teammate",
+    is_viewer: false,
+    can_submit_peer_feedback: true,
+  },
+  {
+    id: 4,
+    name: "Alice Self",
+    is_viewer: true,
+    can_submit_peer_feedback: false,
+  },
 ];
 
 function renderPanel(project = endedProject) {

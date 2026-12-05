@@ -402,6 +402,88 @@ class CollaborationAndSubmissionTests(unittest.TestCase):
         )
         self.assertIn("pdf", project["submission_file_rules"]["accepted_extensions"])
 
+    def test_submitted_team_reports_leave_locked(self):
+        response = self.bob.post(
+            f"/api/student/teams/{self.team_a_id}/submission",
+            data={"file": (io.BytesIO(PDF_BYTES), "project.pdf", "application/pdf")},
+            content_type="multipart/form-data",
+            headers=self.bob_headers,
+        )
+        self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
+
+        teams_response = self.alice.get(
+            f"/api/student/courses/{self.course_id}/teams?project_id={self.project_id}",
+            headers=self.alice_headers,
+        )
+        self.assertEqual(teams_response.status_code, 200)
+        data = teams_response.get_json()
+        self.assertIsNotNone(data["my_team"])
+        self.assertEqual(data["my_team"]["id"], self.team_a_id)
+        self.assertFalse(data["my_team"]["can_leave"])
+        self.assertIn(
+            "submitted", data["my_team"]["leave_blocked_reason"].lower()
+        )
+        listed_team = next(
+            team for team in data["teams"] if team["id"] == self.team_a_id
+        )
+        self.assertFalse(listed_team["can_leave"])
+        self.assertTrue(listed_team["membership_locked"])
+        self.assertIn(
+            "submitted",
+            listed_team["membership_locked_reason"].lower(),
+        )
+
+        bob_member = next(
+            member
+            for member in data["my_team"]["members"]
+            if member["id"] == self.bob_id
+        )
+        self.assertFalse(bob_member["can_remove"])
+        self.assertIn(
+            "submitted", bob_member["remove_blocked_reason"].lower()
+        )
+        self.assertFalse(bob_member["can_make_leader"])
+        self.assertIn(
+            "submitted", bob_member["make_leader_blocked_reason"].lower()
+        )
+
+        team_b = next(
+            team for team in data["teams"] if team["id"] == self.team_b_id
+        )
+        self.assertFalse(team_b["can_switch"])
+        self.assertIn("submitted", team_b["switch_blocked_reason"].lower())
+
+        leave = self.alice.post(
+            f"/api/student/teams/{self.team_a_id}/leave",
+            json={},
+            headers=self.alice_headers,
+        )
+        self.assertEqual(leave.status_code, 400)
+        self.assertIn("submitted", leave.get_json()["message"].lower())
+
+        switch = self.alice.post(
+            f"/api/student/teams/{self.team_b_id}/switch",
+            json={},
+            headers=self.alice_headers,
+        )
+        self.assertEqual(switch.status_code, 400)
+        self.assertIn("submitted", switch.get_json()["message"].lower())
+
+        remove = self.alice.delete(
+            f"/api/student/teams/{self.team_a_id}/members/{self.bob_id}",
+            headers=self.alice_headers,
+        )
+        self.assertEqual(remove.status_code, 400)
+        self.assertIn("submitted", remove.get_json()["message"].lower())
+
+        transfer = self.alice.post(
+            f"/api/student/teams/{self.team_a_id}/leadership",
+            json={"new_leader_id": self.bob_id},
+            headers=self.alice_headers,
+        )
+        self.assertEqual(transfer.status_code, 400)
+        self.assertIn("submitted", transfer.get_json()["message"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()

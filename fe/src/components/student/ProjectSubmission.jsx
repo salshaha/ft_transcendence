@@ -15,6 +15,7 @@ export default function ProjectSubmission({ teamId, project, onSubmitted }) {
   const [file, setFile] = useState(null);
   const [progress, setProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
+  const uploadingRef = useRef(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [preview, setPreview] = useState(null);
   const fileInputRef = useRef(null);
@@ -89,7 +90,7 @@ export default function ProjectSubmission({ teamId, project, onSubmitted }) {
 
   async function handleSubmit(event) {
     event.preventDefault();
-    if (!file || uploading || !teamId) return;
+    if (!file || uploading || uploadingRef.current || !teamId) return;
     const validation = validateSelected(file);
     if (validation) {
       setError(validation);
@@ -110,6 +111,7 @@ export default function ProjectSubmission({ teamId, project, onSubmitted }) {
     } catch (requestError) {
       setError(requestError.message || "Unable to submit project work.");
     } finally {
+      uploadingRef.current = false;
       setUploading(false);
     }
   }

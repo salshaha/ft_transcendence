@@ -72,6 +72,7 @@ def create_app():
         }), 413
 
     @app.get("/api/healthz")
+    @limiter.exempt
     def health_check():
         try:
             db.session.execute(text("SELECT 1"))

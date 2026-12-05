@@ -184,6 +184,27 @@ def _team_ids_for_project(student_id, project_id):
     return {int(row[0]) for row in rows}
 
 
+def can_submit_peer_feedback(student_id, project, to_student_id):
+    if project is None:
+        return False, "Project not found"
+    if not project_has_ended(project):
+        return False, "Peer feedback is available only after the project ends"
+    reviewer_team_ids = _team_ids_for_project(student_id, project.id)
+    if not reviewer_team_ids:
+        return False, "You are not part of a team for this project"
+    recipient = User.query.filter_by(id=to_student_id, role="student").first()
+    if recipient is None:
+        return False, "Recipient not found"
+    if int(to_student_id) == int(student_id):
+        return False, "Cannot provide feedback to yourself"
+    recipient_team_ids = _team_ids_for_project(to_student_id, project.id)
+    if not recipient_team_ids:
+        return False, "Recipient is not part of a team for this project"
+    if not reviewer_team_ids.intersection(recipient_team_ids):
+        return False, "You can only provide feedback for your teammates"
+    return True, None
+
+
 def _serialize(item, include_author):
     data = {
         "id": item.id,
@@ -223,24 +244,20 @@ def save_peer_feedback(student_id, data):
     project = db.session.get(Project, project_id)
     if project is None:
         raise LookupError("Project not found")
-    if not project_has_ended(project):
-        raise PermissionError("Peer feedback is available only after the project ends")
-
-    reviewer_team_ids = _team_ids_for_project(student_id, project_id)
-    if not reviewer_team_ids:
-        raise PermissionError("You are not part of a team for this project")
-
-    recipient = User.query.filter_by(id=to_student_id, role="student").first()
-    if recipient is None:
-        raise LookupError("Recipient not found")
-    if to_student_id == int(student_id):
-        raise ValueError("Cannot provide feedback to yourself")
-
-    recipient_team_ids = _team_ids_for_project(to_student_id, project_id)
-    if not recipient_team_ids:
-        raise LookupError("Recipient is not part of a team for this project")
-    if not reviewer_team_ids.intersection(recipient_team_ids):
-        raise PermissionError("You can only provide feedback for your teammates")
+    allowed, reason = can_submit_peer_feedback(student_id, project, to_student_id)
+    if not allowed:
+        if reason in {
+            "Recipient not found",
+            "Recipient is not part of a team for this project",
+        }:
+            raise LookupError(reason)
+        if reason in {
+            "Peer feedback is available only after the project ends",
+            "You are not part of a team for this project",
+            "You can only provide feedback for your teammates",
+        }:
+            raise PermissionError(reason)
+        raise ValueError(reason)
 
     criteria, rating = _normalize_criteria(data)
 

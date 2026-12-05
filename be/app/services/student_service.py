@@ -20,6 +20,7 @@ from app.realtime import emit_submission_event, emit_to_team, revoke_team_access
 from app.services.auth_service import get_authenticated_user
 from app.services import presence_service
 from app.services.peer_feedback_service import (
+    can_submit_peer_feedback,
     peer_feedback_rules,
     project_has_ended,
     save_peer_feedback,
@@ -171,15 +172,23 @@ def _team_join_state(student_id, team, member_count=None):
         hard_reasons.append("Team is full")
     join_blocked_reason = " ".join(hard_reasons) if hard_reasons else None
     if already_in_project and not hard_reasons:
-        join_blocked_reason = "Leave your current team before joining another team"
-    can_join_now = len(hard_reasons) == 0 and not already_in_project
+        join_blocked_reason = "Leave your current team before joining another team in this project"
+    can_join_now, can_join_reason = can_join_team(student_id, team)
+    can_switch_now, can_switch_reason = can_switch_team(student_id, team)
+    can_leave_now, can_leave_reason = can_leave_team(student_id, team)
+    if not can_join_now and can_join_reason:
+        join_blocked_reason = can_join_reason
     return {
         "is_member": is_member,
         "already_in_project": already_in_project,
         "requires_leave_current_team": already_in_project and not is_member,
         "can_join": can_join_now,
-        "can_join_after_leaving": len(hard_reasons) == 0 and not is_member,
+        "can_join_after_leaving": can_switch_now and not is_member,
         "join_blocked_reason": join_blocked_reason,
+        "can_switch": can_switch_now,
+        "switch_blocked_reason": can_switch_reason,
+        "can_leave": can_leave_now,
+        "leave_blocked_reason": can_leave_reason,
         "current_member_count": member_count,
         "min_members": min_members,
         "max_members": max_members,
@@ -191,7 +200,7 @@ def _team_join_state(student_id, team, member_count=None):
     }
 
 
-def serialize_team_members(team, viewer_id=None):
+def serialize_team_members(team, viewer_id=None, include_feedback_flags=False):
     members = list(getattr(team, "members", []))
     status = presence_service.get_status([member.student_id for member in members])
     result = []
@@ -211,6 +220,18 @@ def serialize_team_members(team, viewer_id=None):
             }
             for membership in getattr(student, "skills", [])
         ]
+        can_remove, remove_reason = can_remove_member(
+            viewer_id, team, student.id
+        )
+        can_make_leader, make_leader_reason = can_transfer_leadership(
+            viewer_id, team, student.id
+        )
+        if include_feedback_flags and viewer_id is not None:
+            can_give_feedback, feedback_reason = can_submit_peer_feedback(
+                viewer_id, team.project, student.id
+            )
+        else:
+            can_give_feedback, feedback_reason = False, None
         result.append({
             "id": student.id,
             "student_id": student.student_id,
@@ -230,6 +251,12 @@ def serialize_team_members(team, viewer_id=None):
             "is_online": member_status.get("online", False),
             "last_seen": member_status.get("last_seen"),
             "is_viewer": viewer_id is not None and viewer_id == student.id,
+            "can_remove": can_remove,
+            "remove_blocked_reason": remove_reason,
+            "can_make_leader": can_make_leader,
+            "make_leader_blocked_reason": make_leader_reason,
+            "can_submit_peer_feedback": can_give_feedback,
+            "peer_feedback_blocked_reason": feedback_reason,
         })
     return result
 
@@ -240,12 +267,33 @@ def serialize_team(team, viewer_id=None):
     member_count = len(getattr(team, "members", []))
     max_members = team.project.max_members_per_team
     min_members = team.project.min_members_per_team
+    restriction = _team_restriction_reason(team)
+    is_member = viewer_id is not None and any(
+        member.student_id == viewer_id for member in getattr(team, "members", [])
+    )
+    if viewer_id is not None:
+        can_join, join_reason = can_join_team(viewer_id, team)
+        can_switch, switch_reason = can_switch_team(viewer_id, team)
+        can_leave, leave_reason = can_leave_team(viewer_id, team)
+    else:
+        can_join, join_reason = False, "Not signed in"
+        can_switch, switch_reason = False, "Not signed in"
+        can_leave, leave_reason = False, "Not signed in"
     return {
         "id": team.id,
         "name": team.name,
         "status": team.status,
         "leader_id": team.leader_id,
+        "viewer_is_leader": viewer_id is not None and team.leader_id == viewer_id,
         "description": team.project.description,
+        "can_join": can_join,
+        "join_blocked_reason": join_reason,
+        "can_switch": can_switch,
+        "switch_blocked_reason": switch_reason,
+        "can_leave": can_leave,
+        "leave_blocked_reason": leave_reason,
+        "membership_locked": restriction is not None,
+        "membership_locked_reason": restriction,
         "project": {
             "id": team.project.id,
             "title": team.project.title,
@@ -265,7 +313,9 @@ def serialize_team(team, viewer_id=None):
         "available_spots": max(0, max_members - member_count),
         "meets_min_size": member_count >= min_members,
         "min_size_deficit": max(0, min_members - member_count),
-        "members": serialize_team_members(team, viewer_id),
+        "members": serialize_team_members(
+            team, viewer_id, include_feedback_flags=True
+        ),
     }
 
 
@@ -292,8 +342,11 @@ def serialize_current_project(student_id, viewer_id=None, course_ids=None):
         .filter(Team.project_id == project.id, TeamMember.student_id == student_id)
         .first()
     )
+    can_create, create_reason = can_create_team(student_id, project)
     return {
         "id": project.id,
+        "can_create_team": can_create,
+        "create_team_blocked_reason": create_reason,
         "title": project.title,
         "description": project.description,
         "project_status": project.status or "todo",
@@ -518,6 +571,9 @@ def get_available_teams(student_id):
                 "id": team.project.course.id,
                 "name": team.project.course.name,
             },
+            "viewer_is_leader": team.leader_id == student_id,
+            "membership_locked": _team_restriction_reason(team) is not None,
+            "membership_locked_reason": _team_restriction_reason(team),
             "members": members,
             **state,
         })
@@ -536,48 +592,10 @@ def join_team(student_id, team_id):
     if team is None:
         return None, ("Team not found", 404)
 
-    enrolled = (
-        db.session.query(CourseEnrollment)
-        .filter_by(
-            student_id=student_id,
-            course_id=team.project.course_id,
-        )
-        .first()
-    )
-    if enrolled is None:
-        return None, ("Student is not enrolled in this team's course", 403)
-
-    if (team.status or "").strip().lower() in CLOSED_TEAM_STATUSES:
-        return None, ("Team is not accepting new members", 409)
-
-    restriction = _team_restriction_reason(team)
-    if restriction:
-        return None, (restriction, 409)
-
-    membership = TeamMember.query.filter_by(
-        team_id=team.id, student_id=student_id
-    ).first()
-    if membership is not None:
-        return None, ("Student is already a member of this team", 409)
-
-    project_membership = (
-        TeamMember.query.join(Team)
-        .filter(
-            TeamMember.student_id == student_id,
-            Team.project_id == team.project_id,
-            TeamMember.team_id != team.id,
-        )
-        .first()
-    )
-    if project_membership is not None:
-        return None, (
-            "Leave your current team before joining another team in this project",
-            409,
-        )
-
-    member_count = TeamMember.query.filter_by(team_id=team.id).count()
-    if member_count >= team.project.max_members_per_team:
-        return None, ("Team is full", 409)
+    allowed, reason = can_join_team(student_id, team)
+    if not allowed:
+        status = 403 if reason == "Student is not enrolled in this team's course" else 400
+        return None, (reason, status)
 
     membership = TeamMember(team_id=team.id, student_id=student_id)
     db.session.add(membership)
@@ -718,6 +736,25 @@ def get_course_teams(student_id, course_id, project_id=None, search=None, availa
         project_ids = [selected_project_id]
 
     data["project"] = selected_project
+
+    my_team = (
+        Team.query.options(
+            selectinload(Team.members).joinedload(TeamMember.student),
+            joinedload(Team.project).joinedload(Project.course),
+        )
+        .join(TeamMember, TeamMember.team_id == Team.id)
+        .filter(
+            Team.project_id == selected_project["id"],
+            TeamMember.student_id == student_id,
+        )
+        .first()
+    )
+    data["my_team"] = serialize_team(my_team, student_id) if my_team else None
+    project_obj = db.session.get(Project, selected_project["id"])
+    can_create, create_reason = can_create_team(student_id, project_obj)
+    data["can_create_team"] = can_create
+    data["create_team_blocked_reason"] = create_reason
+
     sort = (sort or "name").strip().lower()
     if sort not in TEAM_SORT_FIELDS:
         raise ValueError(f"Unsupported sort field: {sort}")
@@ -789,10 +826,12 @@ def get_course_teams(student_id, course_id, project_id=None, search=None, availa
                     "name": team.project.course.name,
                 },
             },
+            "viewer_is_leader": team.leader_id == student_id,
+            "membership_locked": restriction is not None,
+            "membership_locked_reason": restriction,
             "members": members,
             "is_available": is_available,
             **state,
-            "join_blocked_reason": restriction or state.get("join_blocked_reason"),
         })
 
     if sort == "members":
@@ -844,19 +883,11 @@ def create_team(student_id, data):
     if project is None:
         raise LookupError("Project not found")
 
-    enrolled = CourseEnrollment.query.filter_by(
-        student_id=student_id, course_id=project.course_id
-    ).first()
-    if enrolled is None:
-        raise PermissionError("Student is not enrolled in this project's course")
-
-    existing = (
-        TeamMember.query.join(Team)
-        .filter(TeamMember.student_id == student_id, Team.project_id == project.id)
-        .first()
-    )
-    if existing is not None:
-        raise ValueError("Student already belongs to a team in this project")
+    allowed, reason = can_create_team(student_id, project)
+    if not allowed:
+        if reason == "Student is not enrolled in this project's course":
+            raise PermissionError(reason)
+        raise ValueError(reason)
 
     name = (data.get("name") or "").strip()
     if not name:
@@ -902,6 +933,191 @@ def _team_restriction_reason(team):
     return None
 
 
+def _find_team_member(team, student_id):
+    student_id = int(student_id)
+    for member in getattr(team, "members", []) or []:
+        if member.student_id == student_id:
+            return member
+    return TeamMember.query.filter_by(
+        team_id=team.id, student_id=student_id
+    ).first()
+
+
+def _is_enrolled_in_course(student_id, course_id):
+    return (
+        CourseEnrollment.query.filter_by(
+            student_id=student_id, course_id=course_id
+        ).first()
+        is not None
+    )
+
+
+def _project_membership(student_id, project_id, exclude_team_id=None):
+    query = (
+        TeamMember.query.join(Team)
+        .filter(
+            TeamMember.student_id == student_id,
+            Team.project_id == project_id,
+        )
+    )
+    if exclude_team_id is not None:
+        query = query.filter(TeamMember.team_id != exclude_team_id)
+    return query.first()
+
+
+def can_create_team(student_id, project):
+    if project is None:
+        return False, "Project not found"
+    if not _is_enrolled_in_course(student_id, project.course_id):
+        return False, "Student is not enrolled in this project's course"
+    if _project_membership(student_id, project.id) is not None:
+        return False, "Student already belongs to a team in this project"
+    return True, None
+
+
+def can_join_team(student_id, team):
+    if team is None:
+        return False, "Team not found"
+    if not _is_enrolled_in_course(student_id, team.project.course_id):
+        return False, "Student is not enrolled in this team's course"
+    if _find_team_member(team, student_id) is not None:
+        return False, "You are already a member of this team"
+    restriction = _team_restriction_reason(team)
+    if restriction:
+        return False, restriction
+    status = (team.status or "").strip().lower()
+    if status in CLOSED_TEAM_STATUSES:
+        return False, "Team is not accepting new members"
+    member_count = TeamMember.query.filter_by(team_id=team.id).count()
+    if member_count >= team.project.max_members_per_team:
+        return False, "Team is full"
+    if _project_membership(
+        student_id, team.project_id, exclude_team_id=team.id
+    ) is not None:
+        return False, "Leave your current team before joining another team in this project"
+    return True, None
+
+
+def can_switch_team(student_id, team):
+    if team is None:
+        return False, "Team not found"
+    if not _is_enrolled_in_course(student_id, team.project.course_id):
+        return False, "Student is not enrolled in this team's course"
+    if _find_team_member(team, student_id) is not None:
+        return False, "You are already a member of this team"
+    restriction = _team_restriction_reason(team)
+    if restriction:
+        return False, restriction
+    status = (team.status or "").strip().lower()
+    if status in CLOSED_TEAM_STATUSES:
+        return False, "Team is not accepting new members"
+    member_count = TeamMember.query.filter_by(team_id=team.id).count()
+    if member_count >= team.project.max_members_per_team:
+        return False, "Team is full"
+    current = _project_membership(
+        student_id, team.project_id, exclude_team_id=team.id
+    )
+    if current is not None:
+        current_team = db.session.get(Team, current.team_id)
+        if current_team is not None:
+            current_restriction = _team_restriction_reason(current_team)
+            if current_restriction:
+                return False, current_restriction
+    return True, None
+
+
+def can_leave_team(student_id, team):
+    if team is None:
+        return False, "Team not found"
+    if _find_team_member(team, student_id) is None:
+        return False, "You are not a member of this team"
+    restriction = _team_restriction_reason(team)
+    if restriction:
+        return False, restriction
+    return True, None
+
+
+def can_remove_member(actor_id, team, member_id):
+    if team is None:
+        return False, "Team not found"
+    actor_id = int(actor_id or 0)
+    member_id = int(member_id)
+    if int(team.leader_id or 0) != actor_id:
+        return False, "Only the team leader can remove members"
+    if member_id == actor_id:
+        return False, "Team leader cannot remove themselves. Transfer leadership or leave the team."
+    if _find_team_member(team, member_id) is None:
+        return False, "Member not found in this team"
+    restriction = _team_restriction_reason(team)
+    if restriction:
+        return False, restriction
+    return True, None
+
+
+def can_transfer_leadership(actor_id, team, new_leader_id):
+    if team is None:
+        return False, "Team not found"
+    actor_id = int(actor_id or 0)
+    new_leader_id = int(new_leader_id)
+    if int(team.leader_id or 0) != actor_id:
+        return False, "Only the team leader can transfer leadership"
+    if new_leader_id == actor_id:
+        return False, "You are already the team leader"
+    if _find_team_member(team, new_leader_id) is None:
+        return False, "Selected member is not in this team"
+    restriction = _team_restriction_reason(team)
+    if restriction:
+        return False, restriction
+    return True, None
+
+
+def can_submit(student_id, team):
+    if team is None:
+        return False, "Team not found"
+    if _find_team_member(team, student_id) is None:
+        return False, "You are not a member of this team"
+    deadline = _deadline_utc(team.project)
+    if deadline is not None and datetime.now(timezone.utc) > deadline:
+        return False, "The project deadline has passed. Late submissions are not allowed."
+    member_count = TeamMember.query.filter_by(team_id=team.id).count()
+    min_members = team.project.min_members_per_team
+    if member_count < min_members:
+        return False, (
+            f"Team must have at least {min_members} members before submission. "
+            f"Current members: {member_count}."
+        )
+    return True, None
+
+
+def can_delete_submission(student_id, team):
+    if team is None:
+        return False, "Team not found"
+    if _find_team_member(team, student_id) is None:
+        return False, "You are not a member of this team"
+    deadline = _deadline_utc(team.project)
+    if deadline is not None and datetime.now(timezone.utc) > deadline:
+        return False, "The project deadline has passed. This submission cannot be deleted."
+    status = (team.status or "").strip().lower()
+    if status in LOCKED_TEAM_STATUSES:
+        return False, "This team is locked and its submission cannot be deleted."
+    member_ids = [
+        row[0]
+        for row in db.session.query(TeamMember.student_id)
+        .filter(TeamMember.team_id == team.id)
+        .all()
+    ]
+    published_grade = Grade.query.filter(
+        Grade.project_id == team.project_id,
+        Grade.student_id.in_(member_ids),
+        Grade.published.is_(True),
+    ).first()
+    if published_grade is not None:
+        return False, "A published grade exists for this project. The submission cannot be deleted."
+    if Submission.query.filter_by(team_id=team.id).first() is None:
+        return False, "No submission has been uploaded for this team"
+    return True, None
+
+
 def leave_team(student_id, team_id):
     _lock_team_assignment(student_id)
     team = (
@@ -923,9 +1139,9 @@ def leave_team(student_id, team_id):
     if membership is None:
         raise LookupError("You are not a member of this team")
 
-    restriction = _team_restriction_reason(team)
-    if restriction:
-        raise ValueError(restriction)
+    allowed, reason = can_leave_team(student_id, team)
+    if not allowed:
+        raise ValueError(reason)
 
     db.session.delete(membership)
     db.session.flush()
@@ -978,26 +1194,11 @@ def switch_team(student_id, team_id):
     if target is None:
         raise LookupError("Team not found")
 
-    enrolled = CourseEnrollment.query.filter_by(
-        student_id=student_id, course_id=target.project.course_id
-    ).first()
-    if enrolled is None:
-        raise PermissionError("Student is not enrolled in this team's course")
-
-    if (target.status or "").strip().lower() in CLOSED_TEAM_STATUSES:
-        raise ValueError("Team is not accepting new members")
-    restriction = _team_restriction_reason(target)
-    if restriction:
-        raise ValueError(restriction)
-
-    if TeamMember.query.filter_by(
-        team_id=target.id, student_id=student_id
-    ).first() is not None:
-        raise ValueError("You are already a member of this team")
-
-    target_count = TeamMember.query.filter_by(team_id=target.id).count()
-    if target_count >= target.project.max_members_per_team:
-        raise ValueError("Team is full")
+    allowed, reason = can_switch_team(student_id, target)
+    if not allowed:
+        if reason == "Student is not enrolled in this team's course":
+            raise PermissionError(reason)
+        raise ValueError(reason)
 
     current = (
         TeamMember.query.join(Team)
@@ -1078,18 +1279,15 @@ def remove_team_member(actor_id, team_id, member_id):
     )
     if team is None:
         raise LookupError("Team not found")
-    if team.leader_id != actor_id:
-        raise PermissionError("Only the team leader can remove members")
-    if int(member_id) == int(actor_id):
-        raise ValueError("Team leader cannot remove themselves. Transfer leadership or leave the team.")
+    allowed, reason = can_remove_member(actor_id, team, member_id)
+    if not allowed:
+        if reason == "Only the team leader can remove members":
+            raise PermissionError(reason)
+        if reason == "Member not found in this team":
+            raise LookupError(reason)
+        raise ValueError(reason)
 
     membership = TeamMember.query.filter_by(team_id=team_id, student_id=member_id).first()
-    if membership is None:
-        raise LookupError("Member not found in this team")
-
-    restriction = _team_restriction_reason(team)
-    if restriction:
-        raise ValueError(restriction)
 
     db.session.delete(membership)
     db.session.commit()
@@ -1123,18 +1321,13 @@ def transfer_team_leadership(actor_id, team_id, new_leader_id):
     )
     if team is None:
         raise LookupError("Team not found")
-    if team.leader_id != actor_id:
-        raise PermissionError("Only the team leader can transfer leadership")
-    if int(new_leader_id) == int(actor_id):
-        raise ValueError("You are already the team leader")
-
-    membership = TeamMember.query.filter_by(team_id=team_id, student_id=new_leader_id).first()
-    if membership is None:
-        raise LookupError("Selected member is not in this team")
-
-    restriction = _team_restriction_reason(team)
-    if restriction:
-        raise ValueError(restriction)
+    allowed, reason = can_transfer_leadership(actor_id, team, new_leader_id)
+    if not allowed:
+        if reason == "Only the team leader can transfer leadership":
+            raise PermissionError(reason)
+        if reason == "Selected member is not in this team":
+            raise LookupError(reason)
+        raise ValueError(reason)
 
     team.leader_id = int(new_leader_id)
     db.session.commit()
@@ -1172,13 +1365,17 @@ def get_team_preview(student_id, team_id):
 
     members = serialize_team_members(team, student_id)
     state = _team_join_state(student_id, team, len(members))
+    restriction = _team_restriction_reason(team)
     return {
         "team": {
             "id": team.id,
             "name": team.name,
             "status": team.status,
             "leader_id": team.leader_id,
+            "viewer_is_leader": team.leader_id == student_id,
             "description": team.project.description,
+            "membership_locked": restriction is not None,
+            "membership_locked_reason": restriction,
             "project": {
                 "id": team.project.id,
                 "title": team.project.title,
@@ -1225,19 +1422,10 @@ def get_team_details(student_id, team_id):
 
 def submit_project(student_id, team_id, file_storage):
     team = _serialize_membership_team(student_id, team_id)
+    allowed, reason = can_submit(student_id, team)
+    if not allowed:
+        raise ValueError(reason)
     deadline = _deadline_utc(team.project)
-    if deadline is not None and datetime.now(timezone.utc) > deadline:
-        raise ValueError(
-            "The project deadline has passed. Late submissions are not allowed."
-        )
-
-    member_count = TeamMember.query.filter_by(team_id=team.id).count()
-    min_members = team.project.min_members_per_team
-    if member_count < min_members:
-        raise ValueError(
-            f"Team must have at least {min_members} members before submission. "
-            f"Current members: {member_count}."
-        )
 
     storage = current_app.extensions["storage"]
     stored = storage.save_upload(file_storage, "project_submission", team.id)
@@ -1287,32 +1475,13 @@ def submit_project(student_id, team_id, file_storage):
 
 def delete_submission(student_id, team_id):
     team = _serialize_membership_team(student_id, team_id)
-    deadline = _deadline_utc(team.project)
-    if deadline is not None and datetime.now(timezone.utc) > deadline:
-        raise ValueError("The project deadline has passed. This submission cannot be deleted.")
-
-    status = (team.status or "").strip().lower()
-    if status in LOCKED_TEAM_STATUSES:
-        raise ValueError("This team is locked and its submission cannot be deleted.")
-
-    member_ids = [
-        row[0]
-        for row in db.session.query(TeamMember.student_id)
-        .filter(TeamMember.team_id == team.id)
-        .all()
-    ]
-    published_grade = Grade.query.filter(
-        Grade.project_id == team.project_id,
-        Grade.student_id.in_(member_ids),
-        Grade.published.is_(True),
-    ).first()
-    if published_grade is not None:
-        raise ValueError("A published grade exists for this project. The submission cannot be deleted.")
+    allowed, reason = can_delete_submission(student_id, team)
+    if not allowed:
+        if reason == "No submission has been uploaded for this team":
+            raise LookupError(reason)
+        raise ValueError(reason)
 
     submission = Submission.query.filter_by(team_id=team.id).first()
-    if submission is None:
-        raise LookupError("No submission has been uploaded for this team")
-
     file_key = submission.file_key
     db.session.delete(submission)
     db.session.commit()

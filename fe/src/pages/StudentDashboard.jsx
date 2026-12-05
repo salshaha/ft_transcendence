@@ -20,7 +20,7 @@ import { usePresence } from "../hooks/usePresence"
 import StudentsPage from "./StudentsPage"
 import { removeById, upsertById } from "../services/realtimeReducers"
 import { listTasks, updateTask } from "../services/taskService"
-import { completeTeamJoin } from "../services/teamJoinService"
+import { completeTeamJoin, teamJoinBlock } from "../services/teamJoinService"
 import {
   createStudentTeam,
   getStudentCourseTeams,
@@ -524,11 +524,18 @@ function AcademicContextSection({ student, presence, onPreviewTeam, onLeaveTeam 
                 <button
                   type="button"
                   onClick={() => onLeaveTeam(team.id)}
-                  className="rounded-lg border border-[#dc2626]/30 px-3 py-1.5 text-[10px] font-bold text-[#dc2626] transition hover:bg-[#fee2e2]"
+                  disabled={team.can_leave === false}
+                  title={team.leave_blocked_reason || undefined}
+                  className="rounded-lg border border-[#dc2626]/30 px-3 py-1.5 text-[10px] font-bold text-[#dc2626] transition hover:bg-[#fee2e2] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
                 >
                   Leave team
                 </button>
               </div>
+              {team.can_leave === false && team.leave_blocked_reason ? (
+                <p className="mt-2 text-[10px] font-semibold text-[#a94646]">
+                  {team.leave_blocked_reason}
+                </p>
+              ) : null}
             </div>
           ) : (
             <p className="mt-1 text-xs text-[#718b8d]">No team yet for this project.</p>
@@ -624,10 +631,13 @@ function CourseProjectPage({
   const project = data?.project || null
   const projects = Array.isArray(data?.projects) ? data.projects : project ? [project] : []
   const teams = Array.isArray(data?.teams) ? data.teams : []
-  const myProjectTeam = teams.find(
-    (team) => team.is_member && (!project || team.project?.id === project.id),
-  )
-  const alreadyInTeam = Boolean(myProjectTeam)
+  const myProjectTeam =
+    data?.my_team ||
+    teams.find(
+      (team) => team.is_member && (!project || team.project?.id === project.id),
+    )
+  const canCreateTeam = data?.can_create_team !== false
+  const createTeamBlockedReason = data?.create_team_blocked_reason
 
   return (
     <div>
@@ -768,9 +778,9 @@ function CourseProjectPage({
 
           <section className="theme-surface mt-6 rounded-2xl border border-[#003C43]/8 bg-white p-5 shadow-[0_8px_30px_rgba(0,60,67,0.06)] sm:p-6">
             <h2 className="text-lg font-bold text-[#003C43]">Create a team</h2>
-            {alreadyInTeam ? (
+            {!canCreateTeam ? (
               <p className="mt-3 rounded-xl bg-[#f0f7f6] p-4 text-xs text-[#135D66]">
-                You are already in a team for this project.
+                {createTeamBlockedReason || "You cannot create a team for this project right now."}
               </p>
             ) : (
               <form onSubmit={onCreateTeam} className="mt-3 flex flex-col gap-3 sm:flex-row">
@@ -844,7 +854,9 @@ function CourseProjectPage({
               </label>
             </div>
             <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
-              {teams.map((team) => (
+              {teams.map((team) => {
+                const joinBlock = teamJoinBlock(team)
+                return (
                 <article
                   key={team.id}
                   className={`theme-surface rounded-2xl border bg-white p-5 shadow-[0_8px_30px_rgba(0,60,67,0.06)] ${
@@ -902,22 +914,19 @@ function CourseProjectPage({
                       {team.is_member ? (
                         <button
                           type="button"
-                          disabled={leavingTeam === team.id}
+                          disabled={leavingTeam === team.id || team.can_leave === false}
                           onClick={() => onLeaveTeam(team.id)}
-                          className="rounded-lg border border-[#dc2626]/30 px-3 py-2 text-[10px] font-bold text-[#dc2626] transition hover:bg-[#fee2e2] disabled:opacity-60"
+                          title={team.leave_blocked_reason || undefined}
+                          className="rounded-lg border border-[#dc2626]/30 px-3 py-2 text-[10px] font-bold text-[#dc2626] transition hover:bg-[#fee2e2] disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           {leavingTeam === team.id ? "Leaving..." : "Leave"}
                         </button>
                       ) : (
                         <button
-                          disabled={
-                            joiningTeam === team.id ||
-                            team.can_join_after_leaving === false ||
-                            (team.can_join_after_leaving === undefined && !team.can_join && team.available_spots <= 0)
-                          }
+                          disabled={joiningTeam === team.id || joinBlock.blocked}
                           onClick={() => onJoinTeam(team.id)}
                           className="rounded-lg bg-[#E3FEF7] px-3 py-2 text-[10px] font-bold text-[#135D66] transition hover:bg-[#77B0AA] hover:text-[#003C43] disabled:cursor-not-allowed disabled:opacity-60"
-                          title={team.join_blocked_reason || "Join this team"}
+                          title={joinBlock.reason || "Join this team"}
                         >
                           {joiningTeam === team.id
                             ? "Joining..."
@@ -935,11 +944,17 @@ function CourseProjectPage({
                   {team.is_member && (
                     <div className="mt-3 text-[10px] font-bold text-[#135D66]">Your team</div>
                   )}
-                  {team.join_blocked_reason && !team.is_member && (
-                    <div className="mt-2 text-[10px] text-[#718b8d]">{team.join_blocked_reason}</div>
+                  {team.is_member && team.can_leave === false && team.leave_blocked_reason && (
+                    <div className="mt-2 text-[10px] text-[#718b8d]">{team.leave_blocked_reason}</div>
+                  )}
+                  {joinBlock.blocked && !team.is_member && (
+                    <div className="mt-2 text-[10px] text-[#718b8d]">
+                      {joinBlock.reason || "This team is not available to join."}
+                    </div>
                   )}
                 </article>
-              ))}
+                )
+              })}
               {teams.length === 0 && (
                 <p className="text-xs text-[#6d898b]">
                   No teams have been created for this course yet. Be the first to create one.
@@ -974,6 +989,7 @@ function TasksPage({
   onCreate,
   onOpen,
   onMove,
+  taskStatusInFlightId,
   connection,
 }) {
   const projectOptions = Array.from(
@@ -1079,6 +1095,7 @@ function TasksPage({
         loading={loading}
         onOpen={onOpen}
         onMove={onMove}
+        updatingTaskId={taskStatusInFlightId}
       />
       {!loading && visibleTasks.length === 0 && (
         <p className="theme-soft mt-4 rounded-xl p-4 text-sm text-[#587376]">
@@ -1110,6 +1127,7 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
   const [teamName, setTeamName] = useState("")
   const [teamNameError, setTeamNameError] = useState("")
   const [creatingTeam, setCreatingTeam] = useState(false)
+  const creatingTeamRef = useRef(false)
   const [projectMessage, setProjectMessage] = useState("")
   const [tasks, setTasks] = useState([])
   const [myTeams, setMyTeams] = useState([])
@@ -1121,6 +1139,7 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
   const [taskStatusFilter, setTaskStatusFilter] = useState("all")
   const [selectedTask, setSelectedTask] = useState(null)
   const [creatingTask, setCreatingTask] = useState(false)
+  const [taskStatusInFlightId, setTaskStatusInFlightId] = useState(null)
   const [previewTeam, setPreviewTeam] = useState(null)
   const [previewTeamSource, setPreviewTeamSource] = useState("overview")
   const [previewLoadingId, setPreviewLoadingId] = useState(null)
@@ -1130,6 +1149,10 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
   const [teamFilters, setTeamFilters] = useState({ search: "", availability: "" })
   const teamSearchTimer = useRef(null)
   const teamRequestId = useRef(0)
+  const joinInFlightRef = useRef(false)
+  const leaveInFlightRef = useRef(false)
+  const memberActionInFlightRef = useRef(false)
+  const taskStatusInFlightRef = useRef(false)
   const realtimeStatus = useRealtimeConnection()
   const realtimeTeamIds =
     active === "Tasks"
@@ -1227,6 +1250,17 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
   }, [active])
 
   async function handleJoinTeam(teamId) {
+    if (joinInFlightRef.current) return
+    const team = [
+      previewTeam,
+      ...(dashboard?.available_teams || []),
+    ].find((item) => item && String(item.id) === String(teamId))
+    const block = teamJoinBlock(team)
+    if (block.blocked) {
+      setPageError(block.reason || "This team is not available to join.")
+      return
+    }
+    joinInFlightRef.current = true
     setJoiningTeam(teamId)
     setJoinMessage("")
     setPageError("")
@@ -1243,6 +1277,7 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
       try { setDashboard(await getStudentDashboard()) } catch {}
       if (selectedCourse) await loadCourseProject(selectedCourse.id, selectedProjectId)
     } finally {
+      joinInFlightRef.current = false
       setJoiningTeam(null)
     }
   }
@@ -1322,6 +1357,13 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
   async function handleCreateTeam(event) {
     event.preventDefault()
     if (!projectData?.project) return
+    if (projectData?.can_create_team === false) {
+      setProjectError(
+        projectData.create_team_blocked_reason ||
+          "You cannot create a team for this project right now.",
+      )
+      return
+    }
     const name = teamName.trim()
     setProjectError("")
     setProjectMessage("")
@@ -1330,6 +1372,8 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
       return
     }
     setTeamNameError("")
+    if (creatingTeamRef.current) return
+    creatingTeamRef.current = true
     setCreatingTeam(true)
     try {
       const result = await createStudentTeam({
@@ -1345,6 +1389,7 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
     } catch (requestError) {
       setProjectError(requestError.message)
     } finally {
+      creatingTeamRef.current = false
       setCreatingTeam(false)
     }
   }
@@ -1359,6 +1404,19 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
   }
 
   async function handleJoinProjectTeam(teamId) {
+    if (joinInFlightRef.current) return
+    const team = [
+      previewTeam,
+      ...(projectData?.teams || []),
+    ].find((item) => item && String(item.id) === String(teamId))
+    const block = teamJoinBlock(team)
+    if (block.blocked) {
+      const msg = block.reason || "This team is not available to join."
+      setProjectError(msg)
+      setPageError(msg)
+      return
+    }
+    joinInFlightRef.current = true
     setJoiningTeam(teamId)
     setProjectError("")
     setProjectMessage("")
@@ -1376,6 +1434,7 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
       if (selectedCourse) await loadCourseProject(selectedCourse.id, selectedProjectId)
       try { setDashboard(await getStudentDashboard()) } catch {}
     } finally {
+      joinInFlightRef.current = false
       setJoiningTeam(null)
     }
   }
@@ -1416,6 +1475,25 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
   }
 
   async function handleLeaveTeam(teamId) {
+    if (leaveInFlightRef.current) {
+      throw new Error("A team update is already in progress.")
+    }
+    const knownTeam = [
+      previewTeam,
+      ...(projectData?.teams || []),
+      ...(dashboard?.available_teams || []),
+      dashboard?.student?.current_project?.team,
+    ].find((item) => item && String(item.id) === String(teamId))
+    if (knownTeam?.can_leave === false) {
+      const msg =
+        knownTeam.leave_blocked_reason ||
+        "This team's membership cannot be changed right now."
+      setPageError(msg)
+      setProjectError(msg)
+      setConfirmLeaveTeam(null)
+      throw new Error(msg)
+    }
+    leaveInFlightRef.current = true
     setLeavingTeamId(teamId)
     setPageError("")
     setProjectError("")
@@ -1440,11 +1518,24 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
       setProjectError(msg)
       throw requestError
     } finally {
+      leaveInFlightRef.current = false
       setLeavingTeamId(null)
     }
   }
 
   async function handleRemoveTeamMember(teamId, memberId) {
+    if (memberActionInFlightRef.current) {
+      throw new Error("A team update is already in progress.")
+    }
+    const member = (previewTeam?.members || []).find(
+      (item) => String(item.profile_user_id || item.id) === String(memberId),
+    )
+    if (member?.can_remove === false) {
+      const msg = member.remove_blocked_reason || "This member cannot be removed right now."
+      setPageError(msg)
+      throw new Error(msg)
+    }
+    memberActionInFlightRef.current = true
     setPageError("")
     try {
       await removeStudentTeamMember(teamId, memberId)
@@ -1454,10 +1545,24 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
     } catch (requestError) {
       setPageError(requestError.message || "Unable to remove team member.")
       throw requestError
+    } finally {
+      memberActionInFlightRef.current = false
     }
   }
 
   async function handleTransferLeadership(teamId, newLeaderId) {
+    if (memberActionInFlightRef.current) {
+      throw new Error("A team update is already in progress.")
+    }
+    const member = (previewTeam?.members || []).find(
+      (item) => String(item.profile_user_id || item.id) === String(newLeaderId),
+    )
+    if (member?.can_make_leader === false) {
+      const msg = member.make_leader_blocked_reason || "Leadership cannot be transferred right now."
+      setPageError(msg)
+      throw new Error(msg)
+    }
+    memberActionInFlightRef.current = true
     setPageError("")
     try {
       await transferStudentTeamLeadership(teamId, newLeaderId)
@@ -1467,22 +1572,27 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
     } catch (requestError) {
       setPageError(requestError.message || "Unable to transfer leadership.")
       throw requestError
+    } finally {
+      memberActionInFlightRef.current = false
     }
   }
 
   function handleTaskCreated(task) {
-    setTasks((items) => [task, ...items])
+    setTasks((items) => upsertById(items, task))
     setCreatingTask(false)
     setTaskNotice("Task created successfully.")
   }
 
   function handleTaskUpdated(updated) {
-    setTasks((items) => items.map((item) => (item.id === updated.id ? updated : item)))
+    setTasks((items) => upsertById(items, updated))
     setSelectedTask(updated)
   }
 
   async function handleTaskStatusChange(task, status) {
     if (!status || status === task.status) return
+    if (taskStatusInFlightRef.current) return
+    taskStatusInFlightRef.current = true
+    setTaskStatusInFlightId(task.id)
     setTaskNotice("")
     setTasksError("")
     setTasks((items) =>
@@ -1504,6 +1614,9 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
       )
       setSelectedTask((current) => (current?.id === task.id ? task : current))
       setTasksError(requestError.message || "Unable to move the task.")
+    } finally {
+      taskStatusInFlightRef.current = false
+      setTaskStatusInFlightId(null)
     }
   }
 
@@ -1765,7 +1878,9 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
                       </span>
                     </div>
                     <div className="divide-y divide-[#003C43]/7">
-                      {availableTeams.map((team) => (
+                      {availableTeams.map((team) => {
+                        const joinBlock = teamJoinBlock(team)
+                        return (
                         <article
                           key={team.id}
                           className="flex items-center gap-3 py-4 first:pt-1 last:pb-0"
@@ -1815,14 +1930,10 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
                               {previewLoadingId === team.id ? "Loading..." : "View"}
                             </button>
                             <button
-                              disabled={
-                                joiningTeam === team.id ||
-                                team.is_member ||
-                                team.can_join_after_leaving === false
-                              }
+                              disabled={joiningTeam === team.id || joinBlock.blocked}
                               onClick={() => handleJoinTeam(team.id)}
                               className="rounded-lg bg-[#E3FEF7] px-3 py-2 text-[10px] font-bold text-[#135D66] transition hover:bg-[#77B0AA] hover:text-[#003C43] disabled:cursor-not-allowed disabled:opacity-60"
-                              title={team.join_blocked_reason || "Join this team"}
+                              title={joinBlock.reason || "Join this team"}
                             >
                               {joiningTeam === team.id
                                 ? "Joining..."
@@ -1838,7 +1949,8 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
                             </button>
                           </div>
                         </article>
-                      ))}
+                        )
+                      })}
                       {availableTeams.length === 0 && (
                         <p className="py-4 text-xs text-[#6d898b]">No available teams were found for your courses.</p>
                       )}
@@ -1907,6 +2019,7 @@ export default function StudentDashboard({ onLogout, onRequestPasswordReset }) {
                 onCreate={() => { setTaskNotice(""); setCreatingTask(true) }}
                 onOpen={(task) => { setTaskNotice(""); setSelectedTask(task) }}
                 onMove={handleTaskStatusChange}
+                taskStatusInFlightId={taskStatusInFlightId}
                 connection={realtimeStatus}
               />
             ) : active === "My Grades" ? (

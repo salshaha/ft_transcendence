@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import Modal from "../instructor/Modal"
 import { createTask } from "../../services/taskService"
 
@@ -11,11 +11,14 @@ export default function StudentTaskCreateModal({ teams, onClose, onCreated }) {
   const [dueDate, setDueDate] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const busyRef = useRef(false)
 
   const selectedTeam = teams.find((team) => String(team.id) === String(teamId))
 
   async function submit(event) {
     event.preventDefault()
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError("")
     try {
@@ -31,6 +34,7 @@ export default function StudentTaskCreateModal({ teams, onClose, onCreated }) {
     } catch (requestError) {
       setError(requestError.message)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }

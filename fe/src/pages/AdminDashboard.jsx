@@ -250,6 +250,7 @@ export default function AdminDashboard({ user, onLogout, onRequestPasswordReset 
   const [editingUser, setEditingUser] = useState(null);
   const [editForm, setEditForm] = useState({ first_name: "", last_name: "", email: "", role: "student", student_id: "" });
   const [savingUser, setSavingUser] = useState(false);
+  const savingUserRef = useRef(false);
   const [creatingUser, setCreatingUser] = useState(false);
   const [newUserForm, setNewUserForm] = useState({ first_name: "", last_name: "", email: "", password: "", role: "student", student_id: "" });
   const [savingNewUser, setSavingNewUser] = useState(false);
@@ -586,6 +587,8 @@ export default function AdminDashboard({ user, onLogout, onRequestPasswordReset 
       );
       return;
     }
+    if (savingUserRef.current) return;
+    savingUserRef.current = true;
     setSavingUser(true);
     setUserMessage("");
     setUserFormError("");
