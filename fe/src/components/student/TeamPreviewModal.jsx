@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Modal from "../instructor/Modal";
 import StudentPublicProfileModal from "./StudentPublicProfileModal";
 import TeamMemberCard from "./TeamMemberCard";
 import { getStudentPublicProfile } from "../../services/studentService";
+import { teamJoinBlock } from "../../services/teamJoinService";
 
 export default function TeamPreviewModal({
   team,
@@ -20,28 +21,103 @@ export default function TeamPreviewModal({
   const [memberProfile, setMemberProfile] = useState(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState("");
-  const canManage = currentUserId && team?.leader_id === currentUserId;
+  const busyRef = useRef(false);
+  const canManage =
+    team?.viewer_is_leader ??
+    Boolean(currentUserId && team?.leader_id === currentUserId);
+  const joinBlock = teamJoinBlock(team);
+
+  function memberForAction(memberId) {
+    return (team?.members || []).find(
+      (member) =>
+        String(member.profile_user_id || member.id) === String(memberId),
+    );
+  }
+
+  function startMemberAction(type, member) {
+    if (busyRef.current) return;
+    if (team?.membership_locked) {
+      setActionError(
+        team.membership_locked_reason ||
+          "This team's membership cannot be changed right now.",
+      );
+      return;
+    }
+    const memberId = member.profile_user_id || member.id;
+    if (type === "remove" && member.can_remove === false) {
+      setActionError(
+        member.remove_blocked_reason ||
+          "This member cannot be removed right now.",
+      );
+      return;
+    }
+    if (type === "transfer" && member.can_make_leader === false) {
+      setActionError(
+        member.make_leader_blocked_reason ||
+          "Leadership cannot be transferred right now.",
+      );
+      return;
+    }
+    setActionError("");
+    setConfirmAction({
+      type,
+      memberId,
+      name: member.full_name || member.name,
+    });
+  }
 
   async function confirm() {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setActionError("");
     try {
       if (confirmAction === "leave") {
+        if (team?.can_leave === false) {
+          setActionError(
+            team.leave_blocked_reason ||
+              "This team's membership cannot be changed right now.",
+          );
+          return;
+        }
         await onLeave(team.id);
         onClose();
       } else if (confirmAction?.type === "remove") {
+        const member = memberForAction(confirmAction.memberId);
+        if (team?.membership_locked || member?.can_remove === false) {
+          setActionError(
+            member.remove_blocked_reason ||
+              "This member cannot be removed right now.",
+          );
+          return;
+        }
         await onRemoveMember(team.id, confirmAction.memberId);
         setConfirmAction(null);
       } else if (confirmAction?.type === "transfer") {
+        const member = memberForAction(confirmAction.memberId);
+        if (team?.membership_locked || member?.can_make_leader === false) {
+          setActionError(
+            member.make_leader_blocked_reason ||
+              "Leadership cannot be transferred right now.",
+          );
+          return;
+        }
         await onTransferLeadership(team.id, confirmAction.memberId);
         setConfirmAction(null);
       } else {
+        if (joinBlock.blocked) {
+          setActionError(
+            joinBlock.reason || "This team is not available to join.",
+          );
+          return;
+        }
         await onJoin(team.id);
         onClose();
       }
     } catch (requestError) {
       setActionError(requestError.message || "Unable to update your team.");
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -99,6 +175,13 @@ export default function TeamPreviewModal({
           </div>
         ) : null}
 
+        {team.membership_locked ? (
+          <div className="rounded-xl border border-[#f0b429]/40 bg-[#fff8e6] px-3 py-2 text-xs font-semibold text-[#8a5a00]">
+            {team.membership_locked_reason ||
+              "This team's membership cannot be changed right now."}
+          </div>
+        ) : null}
+
         <div>
           <h3 className="mb-3 text-xs font-extrabold uppercase tracking-wide text-[#77B0AA]">
             Team members
@@ -113,19 +196,29 @@ export default function TeamPreviewModal({
                   presence={presence}
                   onProfile={openMemberProfile}
                 >
-                  {canManage && (member.profile_user_id || member.id) !== currentUserId ? (
+                  {canManage && !member.is_viewer ? (
                     <>
                       <button
                         type="button"
-                        onClick={() => setConfirmAction({ type: "transfer", memberId: member.profile_user_id || member.id, name: member.full_name || member.name })}
-                        className="rounded-lg border border-[#135D66]/30 px-2 py-1 text-[10px] font-bold text-[#135D66] hover:bg-[#E3FEF7]"
+                        onClick={() => startMemberAction("transfer", member)}
+                        disabled={busy || team.membership_locked || member.can_make_leader === false}
+                        title={
+                          member.make_leader_blocked_reason ||
+                          "Make this member the team leader"
+                        }
+                        className="rounded-lg border border-[#135D66]/30 px-2 py-1 text-[10px] font-bold text-[#135D66] hover:bg-[#E3FEF7] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Make leader
                       </button>
                       <button
                         type="button"
-                        onClick={() => setConfirmAction({ type: "remove", memberId: member.profile_user_id || member.id, name: member.full_name || member.name })}
-                        className="rounded-lg border border-[#dc2626]/30 px-2 py-1 text-[10px] font-bold text-[#dc2626] hover:bg-[#fee2e2]"
+                        onClick={() => startMemberAction("remove", member)}
+                        disabled={busy || team.membership_locked || member.can_remove === false}
+                        title={
+                          member.remove_blocked_reason ||
+                          "Remove this member from the team"
+                        }
+                        className="rounded-lg border border-[#dc2626]/30 px-2 py-1 text-[10px] font-bold text-[#dc2626] hover:bg-[#fee2e2] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Remove
                       </button>
@@ -202,19 +295,29 @@ export default function TeamPreviewModal({
         ) : (
           <div className="flex flex-wrap items-center gap-3 border-t border-[#003C43]/8 pt-4">
             {team.is_member ? (
-              <button
-                type="button"
-                onClick={() => setConfirmAction("leave")}
-                className="rounded-xl border border-[#dc2626]/30 px-4 py-2 text-sm font-bold text-[#dc2626] transition hover:bg-[#fee2e2]"
-              >
-                Leave Team
-              </button>
-            ) : team.can_join_after_leaving !== false ? (
+              <div className="flex flex-col gap-1">
+                <button
+                  type="button"
+                  onClick={() => setConfirmAction("leave")}
+                  disabled={team.can_leave === false}
+                  title={team.leave_blocked_reason || undefined}
+                  className="w-fit rounded-xl border border-[#dc2626]/30 px-4 py-2 text-sm font-bold text-[#dc2626] transition hover:bg-[#fee2e2] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
+                >
+                  Leave Team
+                </button>
+                {team.can_leave === false && team.leave_blocked_reason ? (
+                  <span className="text-xs font-semibold text-[#a94646]">
+                    {team.leave_blocked_reason}
+                  </span>
+                ) : null}
+              </div>
+            ) : !joinBlock.blocked ? (
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setConfirmAction("join")}
-                  className="rounded-xl bg-[#135D66] px-4 py-2 text-sm font-bold text-white shadow-md shadow-[#135D66]/20 transition hover:bg-[#003C43]"
+                  disabled={busy}
+                  className="rounded-xl bg-[#135D66] px-4 py-2 text-sm font-bold text-white shadow-md shadow-[#135D66]/20 transition hover:bg-[#003C43] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {team.requires_leave_current_team ? "Leave current team to join" : "Join Team"}
                 </button>
@@ -226,7 +329,7 @@ export default function TeamPreviewModal({
               </div>
             ) : (
               <div className="rounded-xl bg-[#f5faf9] px-4 py-2 text-xs font-semibold text-[#718b8d]">
-                {team.join_blocked_reason || "This team is not available to join."}
+                {joinBlock.reason || team.join_blocked_reason || "This team is not available to join."}
               </div>
             )}
             <button

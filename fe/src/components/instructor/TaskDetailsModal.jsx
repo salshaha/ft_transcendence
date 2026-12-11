@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTeamRealtime } from "../../hooks/useTeamRealtime"
 import Modal from "./Modal"
 import { formatBytes, formatDate, statusTone } from "./formatters"
@@ -30,6 +30,14 @@ export default function TaskDetailsModal({ task, onClose, onTaskUpdated, onTaskD
   const [dueDate, setDueDate] = useState(task.due_date ? task.due_date.slice(0, 16) : "")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const busyRef = useRef(false)
+
+  function mergeById(items, incoming) {
+    return (incoming || []).reduce(
+      (result, item) => upsertById(result, item),
+      items,
+    )
+  }
 
   useEffect(() => {
     setCurrentTask(task)
@@ -59,8 +67,8 @@ export default function TaskDetailsModal({ task, onClose, onTaskUpdated, onTaskD
     Promise.all([getTaskComments(task.id), getTaskAttachments(task.id)])
       .then(([commentList, attachmentList]) => {
         if (active) {
-          setComments(commentList)
-          setAttachments(attachmentList)
+          setComments(mergeById([], commentList))
+          setAttachments(mergeById([], attachmentList))
         }
       })
       .catch((requestError) => {
@@ -72,6 +80,8 @@ export default function TaskDetailsModal({ task, onClose, onTaskUpdated, onTaskD
   }, [task.id])
 
   async function saveTaskChanges() {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError("")
     try {
@@ -87,11 +97,14 @@ export default function TaskDetailsModal({ task, onClose, onTaskUpdated, onTaskD
     } catch (requestError) {
       setError(requestError.message)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
 
   async function saveStatusOnly() {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError("")
     try {
@@ -101,12 +114,15 @@ export default function TaskDetailsModal({ task, onClose, onTaskUpdated, onTaskD
     } catch (requestError) {
       setError(requestError.message)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
 
   async function deleteCurrentTask() {
     if (!window.confirm("Delete this task? Its comments and attachments will also be deleted.")) return
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError("")
     try {
@@ -114,52 +130,62 @@ export default function TaskDetailsModal({ task, onClose, onTaskUpdated, onTaskD
       onTaskDeleted?.(task.id)
     } catch (requestError) {
       setError(requestError.message)
+      busyRef.current = false
       setBusy(false)
     }
   }
 
   async function addComment() {
     if (!commentBody.trim()) return
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError("")
     try {
       const comment = await createTaskComment(task.id, commentBody.trim(), "comment")
-      setComments((items) => [...items, comment])
+      setComments((items) => upsertById(items, comment))
       setCommentBody("")
-      setCurrentTask((item) => ({ ...item, comment_count: item.comment_count + 1 }))
+      setCurrentTask((item) => ({ ...item, comment_count: (item.comment_count || 0) + 1 }))
     } catch (requestError) {
       setError(requestError.message)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
 
   async function addFeedback() {
     if (!feedbackBody.trim()) return
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError("")
     try {
       const comment = await createTaskFeedback(task.id, feedbackBody.trim())
-      setComments((items) => [...items, comment])
+      setComments((items) => upsertById(items, comment))
       setFeedbackBody("")
-      setCurrentTask((item) => ({ ...item, comment_count: item.comment_count + 1 }))
+      setCurrentTask((item) => ({ ...item, comment_count: (item.comment_count || 0) + 1 }))
     } catch (requestError) {
       setError(requestError.message)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
 
   async function removeComment(commentId) {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError("")
     try {
       await deleteTaskComment(commentId)
-      setComments((items) => items.filter((item) => item.id !== commentId))
-      setCurrentTask((item) => ({ ...item, comment_count: Math.max(0, item.comment_count - 1) }))
+      setComments((items) => removeById(items, commentId))
+      setCurrentTask((item) => ({ ...item, comment_count: Math.max(0, (item.comment_count || 0) - 1) }))
     } catch (requestError) {
       setError(requestError.message)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -167,16 +193,19 @@ export default function TaskDetailsModal({ task, onClose, onTaskUpdated, onTaskD
   async function addAttachment(event) {
     const file = event.target.files?.[0]
     if (!file) return
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError("")
     try {
       const attachment = await uploadTaskAttachment(task.id, file)
-      setAttachments((items) => [attachment, ...items])
-      setCurrentTask((item) => ({ ...item, attachment_count: item.attachment_count + 1 }))
+      setAttachments((items) => upsertById(items, attachment))
+      setCurrentTask((item) => ({ ...item, attachment_count: (item.attachment_count || 0) + 1 }))
       event.target.value = ""
     } catch (requestError) {
       setError(requestError.message)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -204,15 +233,18 @@ export default function TaskDetailsModal({ task, onClose, onTaskUpdated, onTaskD
   }
 
   async function removeAttachment(attachmentId) {
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true)
     setError("")
     try {
       await deleteTaskAttachment(attachmentId)
-      setAttachments((items) => items.filter((item) => item.id !== attachmentId))
-      setCurrentTask((item) => ({ ...item, attachment_count: Math.max(0, item.attachment_count - 1) }))
+      setAttachments((items) => removeById(items, attachmentId))
+      setCurrentTask((item) => ({ ...item, attachment_count: Math.max(0, (item.attachment_count || 0) - 1) }))
     } catch (requestError) {
       setError(requestError.message)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }

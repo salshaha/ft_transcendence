@@ -21,6 +21,9 @@ export default function GradeManagement({ courses = [], projects = [], initialCo
   const [notice, setNotice] = useState("");
   const [editor, setEditor] = useState(null);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const publishingRef = useRef(false);
+  const publishingAllRef = useRef(false);
   const [history, setHistory] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [publishingId, setPublishingId] = useState(null);
@@ -155,6 +158,8 @@ export default function GradeManagement({ courses = [], projects = [], initialCo
       return;
     }
 
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setError("");
     try {
@@ -174,6 +179,7 @@ export default function GradeManagement({ courses = [], projects = [], initialCo
     } catch (requestError) {
       setError(requestError.message);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -188,6 +194,8 @@ export default function GradeManagement({ courses = [], projects = [], initialCo
     ) {
       return;
     }
+    if (publishingRef.current) return;
+    publishingRef.current = true;
     setPublishingId(grade.id);
     setError("");
     try {
@@ -197,6 +205,7 @@ export default function GradeManagement({ courses = [], projects = [], initialCo
     } catch (requestError) {
       setError(requestError.message);
     } finally {
+      publishingRef.current = false;
       setPublishingId(null);
     }
   }
@@ -217,6 +226,8 @@ export default function GradeManagement({ courses = [], projects = [], initialCo
     ) {
       return;
     }
+    if (publishingAllRef.current) return;
+    publishingAllRef.current = true;
     setPublishingAll(true);
     setError("");
     setNotice("");
@@ -237,6 +248,7 @@ export default function GradeManagement({ courses = [], projects = [], initialCo
     } catch (requestError) {
       setError(requestError.message);
     } finally {
+      publishingAllRef.current = false;
       setPublishingAll(false);
     }
   }

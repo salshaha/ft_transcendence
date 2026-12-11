@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRealtimeEvent, useTeamRealtime } from "../../hooks/useTeamRealtime";
 import { upsertById } from "../../services/realtimeReducers";
 import {
@@ -29,6 +29,7 @@ export default function TeamChatPanel({ currentUserId }) {
   const [chatsError, setChatsError] = useState("");
   const [messagesError, setMessagesError] = useState("");
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -117,7 +118,8 @@ export default function TeamChatPanel({ currentUserId }) {
   async function handleSend(event) {
     event.preventDefault();
     const content = draft.trim();
-    if (!content || !selectedTeamId || sending) return;
+    if (!content || !selectedTeamId || sending || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     setMessagesError("");
     try {
@@ -128,6 +130,7 @@ export default function TeamChatPanel({ currentUserId }) {
     } catch (error) {
       setMessagesError(error.message || "Unable to send this message.");
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }
