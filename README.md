@@ -376,6 +376,10 @@ original three unseal shares rather than reinitializing or deleting volumes.
 If the default recovery file is known to belong to a different Vault, preserve
 it and set `EVALUATOR_VAULT_RECOVERY_DIR` to a separate protected directory
 containing the correct original initialization JSON before rerunning setup.
+For a deliberately fresh Vault, choose an empty separate directory instead.
+Set this variable in `.env` so future setup and Docker Compose commands use the
+same recovery material. Never use a new recovery directory as a substitute for
+restoring an existing Vault's original storage and recovery material.
 
 ---
 
@@ -464,12 +468,11 @@ file-storage decisions.
 
 ## Microsoft sign-in and course roster sync
 
-Create a Microsoft Entra app registration for **accounts in this organization** and add a **Web** redirect URI that exactly matches `MICROSOFT_REDIRECT_URI` (the local default is `http://localhost:5000/api/auth/microsoft/callback`). In Compose, store the client secret in Vault; only non-secret identifiers and the redirect URI belong in `.env`:
+To allow work or school accounts from multiple Microsoft Entra directories, set the app registration's supported account type to **Accounts in any organizational directory** and use `MICROSOFT_TENANT_ID=organizations`. For a single-tenant registration, use its Directory (tenant) ID. Add a **Web** redirect URI. With Docker Compose, use `http://localhost:8080/auth/microsoft/callback`. Compose builds this URL from `WAF_PUBLIC_ORIGIN` and stores the client secret in Vault. Set the app and tenant IDs in `.env`:
 
 ```env
-MICROSOFT_TENANT_ID=your-tenant-id
+MICROSOFT_TENANT_ID=organizations
 MICROSOFT_CLIENT_ID=your-application-client-id
-MICROSOFT_REDIRECT_URI=http://localhost:5000/api/auth/microsoft/callback
 ```
 
 Grant the app the delegated Microsoft Graph permissions `User.Read` and `EduRoster.ReadBasic`, then grant tenant admin consent for the roster permission. Graph's education roster endpoints require a work or school account. The app reads an instructor's taught classes and class members with delegated access; Microsoft documents `EduRoster.ReadBasic` as the least-privileged delegated permission for these operations ([class list](https://learn.microsoft.com/en-us/graph/api/educationuser-list-taughtclasses?view=graph-rest-1.0), [class members](https://learn.microsoft.com/en-us/graph/api/educationclass-list-members?view=graph-rest-1.0)).

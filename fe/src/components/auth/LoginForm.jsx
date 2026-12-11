@@ -51,11 +51,6 @@ export default function LoginForm({ onAuthenticated, onForgotPassword, notice = 
     }
   }
 
-  function startMicrosoftLogin() {
-    const apiUrl = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/$/, "");
-    window.location.assign(`${apiUrl}/api/auth/microsoft/login`);
-  }
-
   return (
     <div className="form-shell">
       <div className="mobile-brand"><span className="brand-mark">N</span> Team-Platform</div>

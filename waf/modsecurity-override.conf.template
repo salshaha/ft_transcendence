@@ -8,3 +8,20 @@ SecArgumentsLimit 255
 SecResponseBodyAccess On
 SecResponseBodyLimit 1048576
 SecResponseBodyLimitAction ProcessPartial
+
+# Rule 920370 checks argument lengths in a chained condition. For Microsoft
+# callbacks, replace that rule with separate limits for the code and other args.
+SecRule REQUEST_FILENAME "@streq /auth/microsoft/callback" \
+    "id:10001,phase:1,pass,nolog,t:none,chain"
+    SecRule REQUEST_METHOD "@streq GET" \
+        "t:none,ctl:ruleRemoveById=920370"
+
+SecRule REQUEST_FILENAME "@streq /auth/microsoft/callback" \
+    "id:10002,phase:2,deny,status:403,log,t:none,msg:'Microsoft authorization code is too long',chain"
+    SecRule REQUEST_METHOD "@streq GET" "t:none,chain"
+        SecRule ARGS_GET:code "@gt 4096" "t:none,t:length"
+
+SecRule REQUEST_FILENAME "@streq /auth/microsoft/callback" \
+    "id:10003,phase:2,deny,status:403,log,t:none,msg:'Microsoft callback argument is too long',chain"
+    SecRule REQUEST_METHOD "@streq GET" "t:none,chain"
+        SecRule ARGS|!ARGS:code "@gt %{tx.arg_length}" "t:none,t:length"

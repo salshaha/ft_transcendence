@@ -153,12 +153,13 @@ fi
 
 [[ -n "${HOME:-}" && -d "${HOME}" ]] ||
   fail "HOME must point to an existing directory so Vault recovery material can be stored outside the repository."
-RECOVERY_DIR="${EVALUATOR_VAULT_RECOVERY_DIR:-${HOME}/.local/share/ft_transcendence}"
+RECOVERY_DIR="${EVALUATOR_VAULT_RECOVERY_DIR:-$(read_env_value EVALUATOR_VAULT_RECOVERY_DIR)}"
+RECOVERY_DIR="${RECOVERY_DIR:-${HOME}/.local/share/ft_transcendence}"
 if [[ -L "${RECOVERY_DIR}" || ( -e "${RECOVERY_DIR}" && ! -d "${RECOVERY_DIR}" ) ]]; then
   fail "Vault recovery directory is not a regular directory; it was left unchanged."
 fi
 mkdir -p "${RECOVERY_DIR}"
-chmod 700 "${RECOVERY_DIR}" ||
+chmod 700 "${RECOVERY_DIR}" 2>/dev/null || sudo chmod 700 "${RECOVERY_DIR}" ||
   fail "Could not restrict permissions on the Vault recovery directory."
 export EVALUATOR_VAULT_RECOVERY_DIR="${RECOVERY_DIR}"
 
@@ -271,8 +272,7 @@ curl --noproxy '*' --fail --silent --show-error --max-time 15 "${WAF_ORIGIN}/api
   fail "The backend health endpoint did not pass through the gateway."
 curl --noproxy '*' --fail --silent --show-error --max-time 15 "${WAF_ORIGIN}/" >/dev/null ||
   fail "The frontend did not respond through the gateway."
-compose exec -T backend python - <<'PY' ||
-  fail "Vault Agent authentication or backend secret access failed."
+if ! compose exec -T backend python - <<'PY'
 import os
 import hvac
 
@@ -284,6 +284,9 @@ required = ("SECRET_KEY", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD")
 if any(not secret.get(key) for key in required):
     raise SystemExit("Required backend secret is missing")
 PY
+then
+  fail "Vault Agent authentication or backend secret access failed."
+fi
 
 printf '\n==========================================\n'
 printf '       SETUP COMPLETED SUCCESSFULLY\n'
