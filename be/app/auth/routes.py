@@ -69,7 +69,7 @@ def session_info():
 
 
 @auth_bp.route("/register", methods=["POST"])
-@limiter.limit("5 per hour", key_func=get_remote_address)
+@limiter.limit("20 per hour", key_func=get_remote_address)
 def register():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
@@ -318,7 +318,7 @@ def request_password_reset():
 
 
 @auth_bp.route("/password-reset/confirm", methods=["POST"])
-@limiter.limit("5 per hour", key_func=get_remote_address)
+@limiter.limit("20 per hour", key_func=get_remote_address)
 def confirm_password_reset():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):

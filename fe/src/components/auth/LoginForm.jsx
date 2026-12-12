@@ -30,6 +30,20 @@ export default function LoginForm({
   const { submit, isLoading, error, clearError } = useAuth();
   const isLogin = mode === "login";
 
+  // Check whether all required fields are completed
+  const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+    values.email.trim()
+  );
+
+  const isFormComplete = isLogin
+    ? validEmail && values.password.length >= 8
+    : values.first_name.trim() !== "" &&
+      values.last_name.trim() !== "" &&
+      validEmail &&
+      values.password.length >= 8 &&
+      values.student_id.trim() !== "" &&
+      acceptedTerms;
+
   useEffect(() => {
     getMicrosoftAuthStatus()
       .then((status) =>
@@ -71,7 +85,7 @@ export default function LoginForm({
   async function handleSubmit(event) {
     event.preventDefault();
 
-    if (!isLogin && !acceptedTerms) {
+    if (!isFormComplete || isLoading) {
       return;
     }
 
@@ -95,7 +109,13 @@ export default function LoginForm({
 
       <div className="form-heading">
         <p className="eyebrow">YOUR SPACE AWAITS</p>
-        <h2>{isLogin ? "Welcome back." : "Create your account."}</h2>
+
+        <h2>
+          {isLogin
+            ? "Welcome back."
+            : "Create your account."}
+        </h2>
+
         <p>
           {isLogin
             ? "Sign in to pick up where you left off."
@@ -175,7 +195,9 @@ export default function LoginForm({
           onChange={handleChange}
           placeholder="At least 8 characters"
           minLength={8}
-          autoComplete={isLogin ? "current-password" : "new-password"}
+          autoComplete={
+            isLogin ? "current-password" : "new-password"
+          }
           required
         />
 
@@ -209,69 +231,73 @@ export default function LoginForm({
           </button>
         )}
 
+        {/* Mandatory Terms and Privacy Policy agreement */}
+        {!isLogin && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "flex-start",
+              justifyContent: "flex-start",
+              gap: "10px",
+              width: "100%",
+              margin: "12px 0",
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={acceptedTerms}
+              onChange={(event) =>
+                setAcceptedTerms(event.target.checked)
+              }
+              required
+              style={{
+                width: "16px",
+                height: "16px",
+                minWidth: "16px",
+                flexShrink: 0,
+                margin: "3px 0 0 0",
+                cursor: "pointer",
+                accentColor: "#397d78",
+              }}
+            />
 
-{!isLogin && (
-  <div
-    style={{
-      display: "flex",
-      alignItems: "flex-start",
-      justifyContent: "flex-start",
-      gap: "10px",
-      width: "100%",
-      gridColumn: "1 / -1",
-      margin: "12px 0",
-    }}
-  >
-    <input
-      type="checkbox"
-      checked={acceptedTerms}
-      onChange={(event) =>
-        setAcceptedTerms(event.target.checked)
-      }
-      required
-      style={{
-        width: "16px",
-        height: "16px",
-        minWidth: "16px",
-        flexShrink: 0,
-        margin: "3px 0 0 0",
-        cursor: "pointer",
-        accentColor: "#397d78",
-      }}
-    />
-
-    <span
-      style={{
-        display: "block",
-        flex: "1",
-        minWidth: 0,
-        fontSize: "13px",
-        lineHeight: "20px",
-        textAlign: "left",
-      }}
-    >
-      I have read and agree to the{" "}
-      <a
-        href="?view=terms-of-service"
-        target="_blank"
-        rel="noopener noreferrer"
-        style={{ color: "#397d78", textDecoration: "underline" }}
-      >
-        Terms of Service
-      </a>{" "}
-      and{" "}
-      <a
-        href="?view=privacy-policy"
-        target="_blank"
-        rel="noopener noreferrer"
-        style={{ color: "#397d78", textDecoration: "underline" }}
-      >
-        Privacy Policy
-      </a>.
-    </span>
-  </div>
-)}
-
+            <span
+              style={{
+                display: "block",
+                flex: 1,
+                minWidth: 0,
+                fontSize: "13px",
+                lineHeight: "20px",
+                textAlign: "left",
+              }}
+            >
+              I have read and agree to the{" "}
+              <a
+                href="?view=terms-of-service"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  color: "#397d78",
+                  textDecoration: "underline",
+                }}
+              >
+                Terms of Service
+              </a>{" "}
+              and{" "}
+              <a
+                href="?view=privacy-policy"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  color: "#397d78",
+                  textDecoration: "underline",
+                }}
+              >
+                Privacy Policy
+              </a>.
+            </span>
+          </div>
+        )}
 
         {(error || microsoftError) && (
           <p className="form-message error" role="alert">
@@ -288,7 +314,7 @@ export default function LoginForm({
         <button
           className="submit-button"
           type="submit"
-          disabled={isLoading || (!isLogin && !acceptedTerms)}
+          disabled={isLoading || !isFormComplete}
         >
           {isLoading
             ? "Please wait..."
@@ -311,9 +337,13 @@ export default function LoginForm({
       {isLogin && (
         <p className="legal">
           By continuing, you agree to our{" "}
-          <a href="?view=terms-of-service">Terms of Service</a>{" "}
+          <a href="?view=terms-of-service">
+            Terms of Service
+          </a>{" "}
           and{" "}
-          <a href="?view=privacy-policy">Privacy Policy</a>.
+          <a href="?view=privacy-policy">
+            Privacy Policy
+          </a>.
         </p>
       )}
     </div>
