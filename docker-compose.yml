@@ -115,6 +115,7 @@ services:
 
   waf:
     image: owasp/modsecurity-crs:4.25.2-nginx-202611190211-lts@sha256:98d448750b86f5f94ca570590dd1461e3ab24efc97e7c41b271a55ac33b331fe
+    user: "0:0"
     restart: unless-stopped
 
     ports:
@@ -160,25 +161,30 @@ services:
 
   vault:
     image: hashicorp/vault:2.2.2
+    user: "0:0"
+    entrypoint: ["vault"]
+    command: ["server", "-config=/vault/config/vault.hcl"]
     restart: unless-stopped
 
-    command: ["server"]
+    # command: ["server"]
     cap_add:
       - IPC_LOCK
 
     # Snap-packaged Docker's AppArmor profile blocks no-new-privileges for
     # Vault on this host. Keep IPC_LOCK and unlimited memlock for Vault's
     # supported memory locking; do not add no-new-privileges here.
-    ulimits:
-      memlock:
-        soft: -1
-        hard: -1
+    # ulimits:
+    #   memlock:
+    #     soft: -1
+    #     hard: -1
     volumes:
       - vault_data:/vault/file
       - ./vault/vault.hcl:/vault/config/vault.hcl:ro
 
     networks:
       - vault_private
+    environment:
+      SKIP_SETCAP: "true"
 
   vault-init:
     image: hashicorp/vault:2.2.2
@@ -211,10 +217,14 @@ services:
 
   vault-agent:
     image: hashicorp/vault:2.2.2
+    user: "0:0"
+    entrypoint: ["vault"]
+    command: ["agent", "-config=/vault/config/agent.hcl"]
     restart: unless-stopped
 
-    user: "${VAULT_AGENT_UID:-1000}:${VAULT_AGENT_GID:-1000}"
-    command: ["agent", "-config=/vault/config/agent.hcl"]
+
+    # user: "${VAULT_AGENT_UID:-1000}:${VAULT_AGENT_GID:-1000}"
+    # command: ["agent", "-config=/vault/config/agent.hcl"]
 
     # This service also omits no-new-privileges for the Snap/AppArmor
     # compatibility issue documented above.
