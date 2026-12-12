@@ -32,7 +32,9 @@ export default function LoginForm({
 
   useEffect(() => {
     getMicrosoftAuthStatus()
-      .then((status) => setMicrosoftConfigured(Boolean(status.configured)))
+      .then((status) =>
+        setMicrosoftConfigured(Boolean(status.configured))
+      )
       .catch(() => setMicrosoftConfigured(false));
 
     const query = new URLSearchParams(window.location.search);
@@ -101,7 +103,11 @@ export default function LoginForm({
         </p>
       </div>
 
-      <div className="mode-switch" role="tablist" aria-label="Authentication mode">
+      <div
+        className="mode-switch"
+        role="tablist"
+        aria-label="Authentication mode"
+      >
         <button
           className={isLogin ? "active" : ""}
           onClick={() => changeMode("login")}
@@ -188,8 +194,8 @@ export default function LoginForm({
 
         {!isLogin && (
           <p className="role-note">
-            Student accounts can sign up here. Instructor accounts are created
-            by an administrator.
+            Student accounts can sign up here. Instructor accounts
+            are created by an administrator.
           </p>
         )}
 
@@ -203,38 +209,69 @@ export default function LoginForm({
           </button>
         )}
 
-        {!isLogin && (
-          <label className="flex items-start gap-3 text-sm leading-6">
-            <input
-              type="checkbox"
-              checked={acceptedTerms}
-              onChange={(event) => setAcceptedTerms(event.target.checked)}
-              required
-              className="mt-1 h-4 w-4 shrink-0 accent-[#397d78]"
-            />
 
-            <span>
-              I have read and agree to the{" "}
-              <a
-                href="?view=terms-of-service"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-semibold text-[#397d78] underline"
-              >
-                Terms of Service
-              </a>{" "}
-              and{" "}
-              <a
-                href="?view=privacy-policy"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-semibold text-[#397d78] underline"
-              >
-                Privacy Policy
-              </a>.
-            </span>
-          </label>
-        )}
+{!isLogin && (
+  <div
+    style={{
+      display: "flex",
+      alignItems: "flex-start",
+      justifyContent: "flex-start",
+      gap: "10px",
+      width: "100%",
+      gridColumn: "1 / -1",
+      margin: "12px 0",
+    }}
+  >
+    <input
+      type="checkbox"
+      checked={acceptedTerms}
+      onChange={(event) =>
+        setAcceptedTerms(event.target.checked)
+      }
+      required
+      style={{
+        width: "16px",
+        height: "16px",
+        minWidth: "16px",
+        flexShrink: 0,
+        margin: "3px 0 0 0",
+        cursor: "pointer",
+        accentColor: "#397d78",
+      }}
+    />
+
+    <span
+      style={{
+        display: "block",
+        flex: "1",
+        minWidth: 0,
+        fontSize: "13px",
+        lineHeight: "20px",
+        textAlign: "left",
+      }}
+    >
+      I have read and agree to the{" "}
+      <a
+        href="?view=terms-of-service"
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{ color: "#397d78", textDecoration: "underline" }}
+      >
+        Terms of Service
+      </a>{" "}
+      and{" "}
+      <a
+        href="?view=privacy-policy"
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{ color: "#397d78", textDecoration: "underline" }}
+      >
+        Privacy Policy
+      </a>.
+    </span>
+  </div>
+)}
+
 
         {(error || microsoftError) && (
           <p className="form-message error" role="alert">
@@ -274,7 +311,8 @@ export default function LoginForm({
       {isLogin && (
         <p className="legal">
           By continuing, you agree to our{" "}
-          <a href="?view=terms-of-service">Terms of Service</a> and{" "}
+          <a href="?view=terms-of-service">Terms of Service</a>{" "}
+          and{" "}
           <a href="?view=privacy-policy">Privacy Policy</a>.
         </p>
       )}
