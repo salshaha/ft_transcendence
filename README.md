@@ -21,6 +21,8 @@
 - [Troubleshooting](#troubleshooting)
 - [Individual Contributions](#individual-contributions)
 - [Resources](#resources)
+- [Known Limitations](#known-limitations)
+- [License](#license)
 
 ---
 
@@ -63,9 +65,9 @@ The application uses React, Flask, PostgreSQL, WebSockets, Docker Compose, Nginx
 | Team Member | 42 Login | Assigned Roles | Responsibilities |
 |---|---|---|---|
 | Fatima Maaita | `fmaaita` | Product Owner, Developer | Product requirements, acceptance criteria, frontend development, database coordination, and system integration. |
-| Sarah | `TODO` | Project Manager, Developer | Project planning, task coordination, progress tracking, backend development, and authorization. |
-| Heba | `TODO` | Technical Lead, Developer | Technical architecture, coding standards, backend development, authentication, and security. |
-| Additional team members, if applicable | `TODO` | `TODO` | `TODO` |
+| Sarah | `salshaha` | Project Manager, Developer | Project planning, task coordination, progress tracking, backend development, and authorization. |
+| Heba | `haleassa` | Technical Lead, Developer | Technical architecture, coding standards, backend development, authentication, and security. |
+| Hala | `hmeltaha` | Developer | - |
 
 ### Product Owner (PO)
 
@@ -142,8 +144,6 @@ Tasks involving shared database models, API contracts, or architectural componen
 
 The team uses meetings and shared planning documents to discuss requirements, distribute responsibilities, review progress, and resolve technical blockers.
 
-Additional communication channels: `TODO_CONFIRM_COMMUNICATION_CHANNELS`.
-
 ### Version Control Strategy
 
 The project uses a feature-based Git branching strategy.
@@ -169,6 +169,8 @@ The following tools must be installed on the host machine:
 | Docker Compose v2 plugin | Manage the multi-container application. |
 | Bash | Execute the automated evaluator setup script. |
 | curl | Verify application availability and health endpoints. |
+| OpenSSL | Generate local TLS certificates and private keys. |
+| Google Chrome (latest stable) | Required browser for evaluation. |
 | iproute2 (`ss`) or `lsof` | Verify that the configured application port is available. |
 | Internet connection | Download container images and dependencies during the initial build. |
 | Writable home directory | Securely store Vault initialization and recovery material. |
@@ -182,16 +184,10 @@ docker compose version
 docker info
 bash --version
 curl --version
+openssl version
 ```
 
-On Ubuntu or Debian, missing command-line utilities can be installed using:
-
-```bash
-sudo apt update
-sudo apt install git curl iproute2
-```
-
-Docker Engine and the Docker Compose plugin must also be installed and configured.
+On shared 42 machines, use the preinstalled tools and existing Docker access. The setup script does not require `sudo` when prerequisites are available. Contact the machine administrator if required tools are missing.
 
 The Docker daemon must be running and accessible to the current user.
 
@@ -199,10 +195,10 @@ Python, Node.js, npm, PostgreSQL, Nginx, and Vault do not need to be installed d
 
 ### 2. Clone the Repository
 
-Clone the repository from github or from intra
-Enter the project directory:
+Clone the repository from GitHub (with authorized access) or the official Intra repository. Enter the project directory:
 
 ```bash
+git clone git@github.com:salshaha/ft_transcendence.git
 cd ft_transcendence
 ```
 
@@ -211,7 +207,7 @@ cd ft_transcendence
 From the repository root, execute:
 
 ```bash
-MICROSOFT_CLIENT_SECRET=<secert-id> bash scripts/evaluator-setup.sh
+bash scripts/evaluator-setup.sh
 ```
 
 This is the recommended method for both evaluators and developers starting the application for the first time.
@@ -222,7 +218,7 @@ The script automatically performs the following operations:
 2. Creates the `.env` configuration file if it does not already exist.
 3. Prepares the protected Vault recovery directory.
 4. Validates Docker Compose configuration and application port availability.
-5. Builds the frontend and backend Docker images.
+5. Generates or reuses TLS certificates for the WAF and backend, then builds the frontend and backend Docker images.
 6. Starts Vault and performs initialization or unsealing.
 7. Starts PostgreSQL and Vault Agent.
 8. Verifies database connectivity.
@@ -231,20 +227,20 @@ The script automatically performs the following operations:
 11. Starts the complete application.
 12. Verifies application health, database schema, and Vault secret accessibility.
 
-The setup script preserves existing configuration files and persistent database volumes.
+The setup script preserves existing configuration files and persistent database volumes. No manual `.env` creation or certificate generation is required on a fresh clone. If prompted for the optional Microsoft client secret, press Enter to skip. To run without an interactive secret prompt when Microsoft integration is not required, use `bash scripts/evaluator-setup.sh </dev/null`. Existing demo account passwords may be reset by the seeder.
 
 After successful execution, open:
 
-**http://localhost:8080**
+**https://localhost:8443**
 
 The backend health endpoint is available at:
 
-**http://localhost:8080/api/healthz**
+**https://localhost:8443/api/healthz**
 
 Verify the application using:
 
 ```bash
-curl -f http://localhost:8080/api/healthz
+curl --cacert waf/certs/localhost.pem -f https://localhost:8443/api/healthz
 ```
 
 Check container status:
@@ -252,6 +248,20 @@ Check container status:
 ```bash
 docker compose ps
 ```
+
+### Browser certificate trust (Google Chrome)
+
+The default deployment uses locally generated self-signed certificates. HTTPS is encrypted, but Chrome may report an untrusted certificate until local trust is configured.
+
+1. Run `realpath waf/certs/localhost.pem` to locate the public certificate.
+2. Open `chrome://certificate-manager` (or `chrome://settings/certificates`).
+3. Under custom/trusted certificates or authorities, import the public `localhost.pem` certificate if supported by your Chrome version.
+4. Restart Chrome and visit `https://localhost:8443`. Verify that the site information panel reports a secure connection and a valid certificate.
+5. Open DevTools and check for console errors, warnings, mixed content, HTTPS API requests and secure WebSocket connections.
+
+Never import or share `localhost-key.pem`. Do not disable certificate verification or use browser security bypass flags. If Chrome rejects the self-signed certificate, a dedicated trusted local CA and CA-signed server certificate may be necessary. Trust is local to the browser/machine and is not established by Docker Compose. This is a separate evaluation prerequisite, not a second application deployment command.
+
+HTTP on `http://localhost:8080` redirects to HTTPS; it is not the application origin.
 
 ### 4. Demo Accounts
 
@@ -267,7 +277,6 @@ The following accounts can be used to evaluate the application:
 |---|---|---|
 | Student | `student1@example.com` | `Password123!` |
 | Instructor | `instructor1@example.com` | `Password123!` |
-| Instructor | `admin@example.com` | `AdminPass123!` |
 
 These credentials are intended exclusively for local development and evaluation.
 
@@ -314,7 +323,9 @@ The following are important configuration variables:
 | `POSTGRES_USER` | PostgreSQL username. |
 | `POSTGRES_HOST` | Database hostname for applicable configurations. |
 | `POSTGRES_PORT` | PostgreSQL port. |
-| `WAF_HTTP_PORT` | Host port exposed by the web gateway. |
+| `WAF_HTTP_PORT` | Host HTTP redirect port (8080). |
+| `WAF_HTTPS_PORT` | Host HTTPS application port (8443). |
+| `MICROSOFT_REDIRECT_URI` | HTTPS OAuth callback URL. |
 | `WAF_PUBLIC_ORIGIN` | Browser-facing application origin. |
 | `WAF_BIND_ADDRESS` | Host address on which the gateway listens. |
 | `WAF_SERVER_NAME` | Nginx server name. |
@@ -331,31 +342,35 @@ The following are important configuration variables:
 Example local gateway configuration:
 
 ```dotenv
-WAF_PUBLIC_ORIGIN=http://localhost:8080
+WAF_PUBLIC_ORIGIN=https://localhost:8443
 WAF_BIND_ADDRESS=127.0.0.1
 WAF_HTTP_PORT=8080
+WAF_HTTPS_PORT=8443
 WAF_SERVER_NAME=localhost
+MICROSOFT_REDIRECT_URI=https://localhost:8443/auth/microsoft/callback
 
-SESSION_COOKIE_SECURE=false
+SESSION_COOKIE_SECURE=true
 SESSION_LIFETIME_DAYS=14
 ```
 
-If port `8080` is unavailable, change both the port and public origin:
+If HTTP port `8080` is unavailable, change only the HTTP host port:
 
 ```dotenv
 WAF_HTTP_PORT=8081
-WAF_PUBLIC_ORIGIN=http://localhost:8081
 ```
 
 Then rerun:
 
 ```bash
-MICROSOFT_CLIENT_SECRET=<secert-id> bash scripts/evaluator-setup.sh
+bash scripts/evaluator-setup.sh
 ```
+
+The HTTPS redirect currently targets port `8443`. Changing the HTTPS host port also requires updating the Nginx redirect target, public origin and Microsoft callback registration. Existing `.env` files are not overwritten; users upgrading from HTTP must update their settings to match `.env.example`.
 
 **Important:**
 
 - Never commit `.env`.
+- Never commit generated `waf/certs/` or `be/certs/` files. Exclude private keys from Docker build contexts as well; runtime bind mounts supply certificates.
 - Never commit real passwords, tokens, API keys, or recovery material.
 - Application secrets in the Docker deployment are managed through HashiCorp Vault.
 - Do not place application secrets in `.env` when using the Compose deployment.
@@ -372,7 +387,7 @@ docker compose down
 Restart the application:
 
 ```bash
-MICROSOFT_CLIENT_SECRET=<secert-id> bash scripts/evaluator-setup.sh
+bash scripts/evaluator-setup.sh
 ```
 
 The evaluator script is recommended when restarting because Vault may require unsealing following a container or host restart.
@@ -475,6 +490,7 @@ The authoritative backend dependency list is available in:
 | Vault Agent | 2.2.2 | Automated Vault authentication and restricted secret access. |
 | Redis | Optional external service | Distributed rate-limit storage when configured. |
 | Bash | Host installation | Automated deployment and infrastructure scripts. |
+| OpenSSL | Host installation | Local TLS certificate generation. |
 
 Redis is not a mandatory standalone service in the default deployment.
 
@@ -546,7 +562,7 @@ The application follows a multi-tier architecture consisting of a presentation l
 
 ```text
                          Browser
-                            |
+                            | HTTPS / WSS :8443
                             v
                +-------------------------+
                | Nginx / ModSecurity WAF |
@@ -554,7 +570,7 @@ The application follows a multi-tier architecture consisting of a presentation l
                +------------+------------+
                             |
               +-------------+-------------+
-              |                           |
+              | HTTP :5173                | HTTPS / WSS :5000
               v                           v
       +---------------+           +---------------+
       | React / Vite  |           | Flask Backend |
@@ -588,14 +604,14 @@ The application follows a multi-tier architecture consisting of a presentation l
 
 Only the web gateway is published to the host by default.
 
-The frontend, backend, database, and Vault infrastructure communicate through private Docker networks.
+The frontend, backend, database, and Vault infrastructure communicate through private Docker networks. Nginx terminates browser TLS and establishes a separate verified TLS connection to Flask. Static frontend delivery from Vite to Nginx remains HTTP on the private network; database and Vault traffic are not claimed to use TLS.
 
 ### Backend Architecture
 
 The backend follows a layered architecture:
 
 ```text
-HTTP / WebSocket Request
+HTTPS / Secure WebSocket Request
           |
           v
        Routes
@@ -631,6 +647,7 @@ HTTP / WebSocket Request
 | `/api/presence` | User presence functionality. |
 | `/api` | Shared application resources and health endpoints. |
 | `/ws/admin-analytics` | Administrative analytics WebSocket endpoint. |
+| `/socket.io/` | Socket.IO polling and WebSocket transport. |
 
 ---
 
@@ -679,7 +696,8 @@ ft_transcendence/
 |   `-- waf.md
 |
 |-- scripts/
-|   `-- evaluator-setup.sh
+|   |-- evaluator-setup.sh
+|   `-- generate-certs.sh
 |
 |-- vault/
 |   |-- policies/
@@ -828,7 +846,7 @@ Inspect the current migration state:
 docker compose exec backend python -m flask --app run db current
 ```
 
-Inspect available migration heads:
+Inspect the available migration heads:
 
 ```bash
 docker compose exec backend python -m flask --app run db heads
@@ -842,96 +860,97 @@ Migration files must be committed to Git. Actual database data must not be commi
 
 The following features are represented in the current application implementation.
 
-Individual contributor attribution must be completed against the team's final contribution records.
+This inventory is based on the existing project documentation, not a fresh audit of every implementation. Demonstrate each feature before claiming it as complete.
 
 ### Authentication and User Management
 
-| Feature | Description | Contributors |
-|---|---|---|
-| Student registration | Creates student accounts with validated credentials. | TODO |
-| Login and logout | Authenticates users and manages application sessions. | TODO |
-| Password reset | Supports password recovery using hashed, expiring reset tokens. | TODO |
-| Role-based access control | Restricts functionality according to student, instructor, or administrator roles. | TODO |
-| Profile management | Allows users to manage their personal information. | TODO |
-| Profile pictures | Supports avatar uploads and storage. | TODO |
-| Account provisioning | Allows authorized administrators to provision privileged accounts. | TODO |
-| Microsoft authentication | Supports authentication through Microsoft Entra ID. | TODO |
+| Feature | Description |
+|---|---|
+| Student registration | Creates student accounts with validated credentials. |
+| Login and logout | Authenticates users and manages application sessions. |
+| Password reset | Supports password recovery using hashed, expiring reset tokens. |
+| Role-based access control | Restricts functionality according to student, instructor, or administrator roles. |
+| Profile management | Allows users to manage their personal information. |
+| Profile pictures | Supports avatar uploads and storage. |
+| Account provisioning | Allows authorized administrators to provision privileged accounts. |
+| Microsoft authentication | Supports authentication through Microsoft Entra ID. |
 
 ### Student Features
 
-| Feature | Description | Contributors |
-|---|---|---|
-| Student dashboard | Provides access to courses, projects, and student functionality. | TODO |
-| Skill management | Allows students to maintain their skills and proficiency levels. | TODO |
-| Course discovery | Displays courses in which the student is enrolled. | TODO |
-| Classmate discovery | Allows students to discover classmates and view relevant profiles. | TODO |
-| Project discovery | Displays academic projects and their requirements. | TODO |
-| Team creation | Allows students to create project teams. | TODO |
-| Team membership | Allows students to join, switch, or leave teams according to application rules. | TODO |
-| Team leadership | Supports team leader responsibilities. | TODO |
-| Project submission | Allows authorized team members to submit project files. | TODO |
-| Grades and feedback | Allows students to access published grades and instructor feedback. | TODO |
-| Peer evaluation | Allows students to evaluate teammates. | TODO |
+| Feature | Description |
+|---|---|
+| Student dashboard | Provides access to courses, projects, and student functionality. |
+| Skill management | Allows students to maintain their skills and proficiency levels. |
+| Course discovery | Displays courses in which the student is enrolled. |
+| Classmate discovery | Allows students to discover classmates and view relevant profiles. |
+| Project discovery | Displays academic projects and their requirements. |
+| Team creation | Allows students to create project teams. |
+| Team membership | Allows students to join, switch, or leave teams according to application rules. |
+| Team leadership | Supports team leader responsibilities. |
+| Project submission | Allows authorized team members to submit project files. |
+| Grades and feedback | Allows students to access published grades and instructor feedback. |
+| Peer evaluation | Allows students to evaluate teammates. |
 
 ### Instructor Features
 
-| Feature | Description | Contributors |
-|---|---|---|
-| Instructor dashboard | Provides centralized access to instructor resources. | TODO |
-| Course management | Allows instructors to access and manage assigned courses. | TODO |
-| Student monitoring | Provides access to enrolled students and relevant academic information. | TODO |
-| Project creation | Allows instructors to create academic projects. | TODO |
-| Project requirements | Supports project descriptions, requirements, deadlines, and team-size restrictions. | TODO |
-| Team monitoring | Allows instructors to inspect project teams and membership. | TODO |
-| Submission review | Provides access to submitted project files. | TODO |
-| Student grading | Allows instructors to assign grades and feedback. | TODO |
-| Grade publication | Controls the visibility of grades to students. | TODO |
-| Grade auditing | Maintains records of grading changes. | TODO |
-| Microsoft roster synchronization | Imports or updates Microsoft educational classes and student enrollments. | TODO |
+| Feature | Description |
+|---|---|
+| Instructor dashboard | Provides centralized access to instructor resources. |
+| Course management | Allows instructors to access and manage assigned courses. |
+| Student monitoring | Provides access to enrolled students and relevant academic information. |
+| Project creation | Allows instructors to create academic projects. |
+| Project requirements | Supports project descriptions, requirements, deadlines, and team-size restrictions. |
+| Team monitoring | Allows instructors to inspect project teams and membership. |
+| Submission review | Provides access to submitted project files. |
+| Student grading | Allows instructors to assign grades and feedback. |
+| Grade publication | Controls the visibility of grades to students. |
+| Grade auditing | Maintains records of grading changes. |
+| Microsoft roster synchronization | Imports or updates Microsoft educational classes and student enrollments. |
 
 ### Collaboration and Communication
 
-| Feature | Description | Contributors |
-|---|---|---|
-| Friend requests | Allows users to send and respond to friendship requests. | TODO |
-| Friendship management | Maintains established user friendships. | TODO |
-| Team messaging | Enables communication between project team members. | TODO |
-| Message persistence | Stores team messages in PostgreSQL. | TODO |
-| User presence | Tracks user availability and online presence. | TODO |
-| Task management | Allows teams to organize project work into tasks. | TODO |
-| Task assignment | Assigns tasks to team members. | TODO |
-| Task progress | Tracks task status and completion. | TODO |
-| Task comments | Enables discussions associated with individual tasks. | TODO |
-| Task attachments | Supports file attachments associated with tasks. | TODO |
+| Feature | Description |
+|---|---|
+| Friend requests | Allows users to send and respond to friendship requests. |
+| Friendship management | Maintains established user friendships. |
+| Team messaging | Enables communication between project team members. |
+| Message persistence | Stores team messages in PostgreSQL. |
+| User presence | Tracks user availability and online presence. |
+| Task management | Allows teams to organize project work into tasks. |
+| Task assignment | Assigns tasks to team members. |
+| Task progress | Tracks task status and completion. |
+| Task comments | Enables discussions associated with individual tasks. |
+| Task attachments | Supports file attachments associated with tasks. |
 
 ### Administrator Features
 
-| Feature | Description | Contributors |
-|---|---|---|
-| Administrator dashboard | Provides access to platform administration. | TODO |
-| User management | Supports administrative user operations. | TODO |
-| Course management | Supports administrative course operations. | TODO |
-| Activity monitoring | Tracks relevant application activity. | TODO |
-| Analytics dashboard | Presents platform statistics and analytical information. | TODO |
-| Real-time analytics | Supports live analytics updates through WebSockets. | TODO |
-| CSV reporting | Exports supported administrative data and reports. | TODO |
-| PDF reporting | Generates downloadable analytical reports. | TODO |
-| Data import and export | Supports administrative data transfer operations. | TODO |
+| Feature | Description |
+|---|---|
+| Administrator dashboard | Provides access to platform administration. |
+| User management | Supports administrative user operations. |
+| Course management | Supports administrative course operations. |
+| Activity monitoring | Tracks relevant application activity. |
+| Analytics dashboard | Presents platform statistics and analytical information. |
+| Real-time analytics | Supports live analytics updates through WebSockets. |
+| CSV reporting | Exports supported administrative data and reports. |
+| PDF reporting | Generates downloadable analytical reports. |
+| Data import and export | Supports administrative data transfer operations. |
 
 ### Infrastructure and Security
 
-| Feature | Description | Contributors |
-|---|---|---|
-| Containerization | Packages application services using Docker. | TODO |
-| Automated deployment | Provides a reproducible evaluator setup script. | TODO |
-| Database migrations | Maintains version-controlled database schema changes. | TODO |
-| Web Application Firewall | Inspects incoming requests using ModSecurity and OWASP CRS. | TODO |
-| Secrets management | Stores sensitive application configuration in Vault. | TODO |
-| Vault Agent authentication | Provides restricted backend access to application secrets. | TODO |
-| CSRF protection | Protects applicable state-changing requests. | TODO |
-| Rate limiting | Restricts excessive requests to protected functionality. | TODO |
-| File validation | Applies configured file size and upload restrictions. | TODO |
-| Health checks | Verifies the availability of application services. | TODO |
+| Feature | Description |
+|---|---|
+| Containerization | Packages application services using Docker. |
+| Automated deployment | Provides a reproducible evaluator setup script. |
+| Database migrations | Maintains version-controlled database schema changes. |
+| Web Application Firewall | Inspects incoming requests using ModSecurity and OWASP CRS. |
+| Secrets management | Stores sensitive application configuration in Vault. |
+| Vault Agent authentication | Provides restricted backend access to application secrets. |
+| CSRF protection | Protects applicable state-changing requests. |
+| Rate limiting | Restricts excessive requests to protected functionality. |
+| File validation | Applies configured file size and upload restrictions. |
+| HTTPS and WSS | External TLS, HTTP redirect, verified internal backend TLS and secure WebSocket transport. |
+| Health checks | Verifies the availability of application services. |
 
 ---
 
@@ -945,26 +964,26 @@ The following is the proposed module selection based on the current repository i
 
 ### Major Modules
 
-| Category | Module | Points | Contributors |
-|---|---|---:|---|
-| Web | Use a framework for both the frontend and backend | 2 | TODO |
-| Web | Implement real-time features using WebSockets or similar technology | 2 | TODO |
-| Web | Allow users to interact with other users | 2 | TODO |
-| User Management | Standard user management and authentication | 2 | TODO |
-| User Management | Advanced permissions system | 2 | TODO |
-| Cybersecurity | Hardened WAF/ModSecurity and HashiCorp Vault | 2 | TODO |
-| Data and Analytics | Advanced analytics dashboard with data visualization | 2 | TODO |
-| | **Major module subtotal** | **14** | |
+| Category | Module | Points |
+|---|---|---:|
+| Web | Use a framework for both the frontend and backend | 2 |
+| Web | Implement real-time features using WebSockets or similar technology | 2 |
+| Web | Allow users to interact with other users | 2 |
+| User Management | Standard user management and authentication | 2 |
+| User Management | Advanced permissions system | 2 |
+| Cybersecurity | Hardened WAF/ModSecurity and HashiCorp Vault | 2 |
+| Data and Analytics | Advanced analytics dashboard with data visualization | 2 |
+| | **Major module subtotal** | **14** |
 
 ### Minor Modules
 
-| Category | Module | Points | Contributors |
-|---|---|---:|---|
-| Web | Use an ORM for the database | 1 | TODO |
-| User Management | Remote authentication using OAuth | 1 | TODO |
-| Web | File upload and management system | 1 | TODO |
-| Data and Analytics | Data export and import functionality | 1 | TODO |
-| | **Minor module subtotal** | **4** | |
+| Category | Module | Points |
+|---|---|---:|
+| Web | Use an ORM for the database | 1 |
+| User Management | Remote authentication using OAuth | 1 |
+| Web | File upload and management system | 1 |
+| Data and Analytics | Data export and import functionality | 1 |
+| | **Minor module subtotal** | **4** |
 
 ### Point Calculation
 
@@ -1153,7 +1172,9 @@ Centralized file handling allows these resources to remain associated with their
 
 Data import and export reduce manual administrative work and allow application records and analytical reports to be transferred or reviewed externally.
 
-Full module validation must include demonstrating supported structured data formats, import validation, and bulk operations.
+Full module validation must include demonstrating multiple export formats, import validation, and bulk operations.
+
+File upload module validation also requires client/server type, size and format validation, previews where applicable, upload progress and deletion. Standard user management requires a default avatar, profile page, friends and online status; advanced permissions requires user CRUD and role management. Confirm these requirements before counting points.
 
 ---
 
@@ -1205,6 +1226,25 @@ The backend and database are not directly exposed to the host.
 Additional WAF documentation is available in:
 
 [docs/waf.md](docs/waf.md)
+
+### HTTPS and secure WebSockets
+
+- The WAF serves HTTPS on port 8443 and redirects HTTP on port 8080 with status 308.
+- TLS 1.2 and 1.3 are configured at Nginx; the upstream connection uses the same protocol versions.
+- Flask and Socket.IO listen with TLS on internal port 5000.
+- Nginx proxies `/api/`, `/auth/`, `/socket.io/` and `/ws/` over HTTPS, with upstream certificate verification enabled and hostname `backend` verified.
+- `SESSION_COOKIE_SECURE=true` restricts session cookies to HTTPS.
+- `scripts/generate-certs.sh` generates local certificates before startup and reuses existing certificates when sufficiently valid.
+
+| Generated file | Purpose |
+|---|---|
+| `waf/certs/localhost.pem` | Browser-facing public certificate |
+| `waf/certs/localhost-key.pem` | WAF private key |
+| `be/certs/backend.pem` | Backend public certificate |
+| `be/certs/backend-key.pem` | Backend private key |
+| `waf/certs/backend.pem` | Public backend certificate trusted by Nginx |
+
+Certificates are mounted at runtime and must not be committed. The default self-signed certificate requires local browser trust. TLS is not claimed for every infrastructure link; Nginx-to-Vite and local Vault traffic remain HTTP.
 
 ### HashiCorp Vault
 
@@ -1258,7 +1298,7 @@ The default configuration binds the gateway to:
 
 This configuration is intended for local development and evaluation.
 
-Remote deployments require an appropriately configured TLS-terminating ingress, secure cookies, and production-specific security configuration.
+Remote deployments require trusted certificates, suitable ingress and host configuration, and production-specific security configuration. The current setup is loopback-only by default.
 
 The isolated local Vault deployment does not enable TLS internally. It must not be exposed directly to untrusted networks.
 
@@ -1304,7 +1344,7 @@ Accounts in any organizational directory
 For the default local deployment, register the following Web redirect URI:
 
 ```text
-http://localhost:8080/auth/microsoft/callback
+https://localhost:8443/auth/microsoft/callback
 ```
 
 The redirect URI must correspond to the configured application public origin.
@@ -1316,11 +1356,18 @@ Configure the application identifiers in `.env`:
 ```dotenv
 MICROSOFT_TENANT_ID=organizations
 MICROSOFT_CLIENT_ID=your-application-client-id
+MICROSOFT_REDIRECT_URI=https://localhost:8443/auth/microsoft/callback
 ```
 
 For a single-tenant application, replace `organizations` with the corresponding Microsoft Entra directory tenant ID.
 
-The Microsoft client secret must be configured through Vault rather than committed to the repository or placed in the Compose environment file.
+The Microsoft client secret must be configured through Vault rather than committed to the repository or placed in the Compose environment file. Run `bash scripts/evaluator-setup.sh` and enter the client secret **value** at the hidden prompt (not the secret ID). Alternatively, provide a protected file outside the repository:
+
+```bash
+EVALUATOR_MICROSOFT_CLIENT_SECRET_FILE=/path/to/protected/secret-file bash scripts/evaluator-setup.sh
+```
+
+Existing Vault secrets are retained by default. To intentionally replace a configured secret, set `EVALUATOR_MICROSOFT_REPLACE_SECRET=1` when running setup with the new secret.
 
 ### Microsoft Graph Permissions
 
@@ -1379,7 +1426,7 @@ For Fish shell:
 source .venv/bin/activate.fish
 ```
 
-Local backend execution outside Docker requires a separately configured PostgreSQL connection and application secrets.
+Local backend execution outside Docker requires a separately configured PostgreSQL connection, application secrets and readable TLS certificate/key paths (`TLS_CERT_FILE` and `TLS_KEY_FILE`). The default paths in `be/run.py` are container paths.
 
 A local `SECRET_KEY` must contain at least 32 characters.
 
@@ -1434,7 +1481,11 @@ docker compose build frontend
 docker compose up -d frontend waf
 ```
 
-If Vault is sealed or the infrastructure is not healthy, rerun the evaluator setup script.
+If Vault is sealed or the infrastructure is not healthy, rerun the evaluator setup script. After changing Nginx templates or recreating a backend with a different container IP, recreate the gateway to reload its configuration and upstream resolution:
+
+```bash
+docker compose up -d --no-deps --force-recreate waf
+```
 
 ### Git Workflow
 
@@ -1548,8 +1599,33 @@ Verify service availability:
 
 ```bash
 docker compose ps
-curl -f http://localhost:8080/api/healthz
+curl --cacert waf/certs/localhost.pem -f https://localhost:8443/api/healthz
 ```
+
+Verify the HTTP redirect and secure Socket.IO transport:
+
+```bash
+curl -I http://localhost:8080
+curl --cacert waf/certs/localhost.pem -i 'https://localhost:8443/socket.io/?EIO=4&transport=polling'
+docker compose exec waf nginx -T 2>&1 | grep -E 'proxy_pass|proxy_ssl_'
+curl --http1.1 --max-time 5 --cacert waf/certs/localhost.pem -i \
+  -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' \
+  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+  'https://localhost:8443/socket.io/?EIO=4&transport=websocket'
+```
+
+Expected results: HTTP 308 redirect, HTTP 200 polling handshake, `proxy_ssl_verify on` with HTTPS backend upstreams, and HTTP 101 WebSocket upgrade. A timeout after the successful WebSocket upgrade is expected with the five-second limit. These transport checks passed during local testing; authenticated application workflows and a clean deployment still require verification.
+
+### Evaluation checklist
+
+- [ ] Deploy from a fresh clone using the single setup command.
+- [ ] Confirm Chrome reports a secure connection and no console errors or warnings.
+- [ ] Demonstrate accessible, meaningful Privacy Policy and Terms of Service pages.
+- [ ] Verify frontend and backend input validation, including invalid formats and empty fields.
+- [ ] Explain password hashing and salting, database relationships, and credential isolation.
+- [ ] Verify every claimed module individually and count only fully working modules.
+- [ ] Confirm all four members' roles, contributions and Git history.
 
 Integration testing should cover:
 
@@ -1593,7 +1669,7 @@ Ensure that the current user has the required Docker access permissions.
 Inspect the default port:
 
 ```bash
-ss -ltnp | grep ':8080'
+ss -ltnp | grep -E ':(8080|8443)\b'
 ```
 
 Alternatively:
@@ -1602,13 +1678,25 @@ Alternatively:
 lsof -iTCP:8080 -sTCP:LISTEN
 ```
 
-Stop the conflicting service or change both `WAF_HTTP_PORT` and `WAF_PUBLIC_ORIGIN` in `.env`.
+Stop the conflicting service. If only port 8080 conflicts, change `WAF_HTTP_PORT`. If port 8443 conflicts, also update the HTTPS port, public origin, Nginx redirect target and OAuth callback as described above.
 
 Rerun:
 
 ```bash
 bash scripts/evaluator-setup.sh
 ```
+
+### Chrome reports an untrusted certificate or HTTPS fails
+
+Verify the certificate and gateway:
+
+```bash
+openssl x509 -in waf/certs/localhost.pem -noout -dates -ext subjectAltName
+curl --cacert waf/certs/localhost.pem -f https://localhost:8443/api/healthz
+docker compose logs --tail=80 backend waf
+```
+
+If curl succeeds but Chrome reports an untrusted certificate, follow the browser trust instructions above. If Nginx reports upstream connection failures after a configuration change, recreate the WAF with `docker compose up -d --no-deps --force-recreate waf`. Do not disable upstream TLS verification.
 
 ### Containers Are Not Starting
 
@@ -1733,11 +1821,7 @@ Documented responsibilities:
 - Verifying application setup and functionality.
 - Maintaining project documentation.
 
-**Final implemented features and modules:** TODO.
-
-**Technical challenges and resolutions:** TODO.
-
-### Sarah — `TODO_LOGIN`
+### Sarah — `salshaha`
 
 **Assigned roles:** Project Manager and Developer.
 
@@ -1751,11 +1835,7 @@ Documented responsibilities:
 - Defining dashboard API contracts.
 - Participating in backend integration and testing.
 
-**Final implemented features and modules:** TODO.
-
-**Technical challenges and resolutions:** TODO.
-
-### Heba — `TODO_LOGIN`
+### Heba — `hmeltaha`
 
 **Assigned roles:** Technical Lead and Developer.
 
@@ -1769,114 +1849,6 @@ Documented responsibilities:
 - Reviewing pull requests and technical implementations.
 - Participating in backend testing.
 
-**Final implemented features and modules:** TODO.
+### Fourth team member — `haleassa`
 
-**Technical challenges and resolutions:** TODO.
-
-### Additional Team Members
-
-TODO: Include all remaining team members, their 42 logins, assigned roles, implemented features, modules, and technical challenges.
-
----
-
-## Resources
-
-### Frontend Development
-
-- [React Documentation](https://react.dev/)
-- [Vite Documentation](https://vite.dev/guide/)
-- [Tailwind CSS Documentation](https://tailwindcss.com/docs)
-- [Socket.IO Documentation](https://socket.io/docs/v4/)
-- [Vitest Documentation](https://vitest.dev/)
-- [React Testing Library Documentation](https://testing-library.com/docs/react-testing-library/intro/)
-
-### Backend Development
-
-- [Python Documentation](https://docs.python.org/3/)
-- [Flask Documentation](https://flask.palletsprojects.com/)
-- [Werkzeug Documentation](https://werkzeug.palletsprojects.com/)
-- [Flask-SQLAlchemy Documentation](https://flask-sqlalchemy.palletsprojects.com/)
-- [Flask-Migrate Documentation](https://flask-migrate.readthedocs.io/)
-- [Flask-SocketIO Documentation](https://flask-socketio.readthedocs.io/)
-- [Flask-Sock Documentation](https://flask-sock.readthedocs.io/)
-- [Flask-Limiter Documentation](https://flask-limiter.readthedocs.io/)
-- [Requests Documentation](https://requests.readthedocs.io/)
-- [Cryptography Documentation](https://cryptography.io/en/latest/)
-- [ReportLab Documentation](https://docs.reportlab.com/)
-
-### Database
-
-- [PostgreSQL Documentation](https://www.postgresql.org/docs/)
-- [SQLAlchemy Documentation](https://docs.sqlalchemy.org/)
-- [Alembic Documentation](https://alembic.sqlalchemy.org/)
-
-### Infrastructure and Security
-
-- [Docker Documentation](https://docs.docker.com/)
-- [Docker Compose Documentation](https://docs.docker.com/compose/)
-- [Nginx Documentation](https://nginx.org/en/docs/)
-- [ModSecurity](https://github.com/owasp-modsecurity/ModSecurity)
-- [OWASP Core Rule Set](https://coreruleset.org/)
-- [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/)
-- [HashiCorp Vault Documentation](https://developer.hashicorp.com/vault/docs)
-- [Vault AppRole Authentication](https://developer.hashicorp.com/vault/docs/auth/approle)
-- [Vault Agent Documentation](https://developer.hashicorp.com/vault/docs/agent-and-proxy/agent)
-- [HVAC Documentation](https://python-hvac.org/)
-
-### Microsoft Integration
-
-- [Microsoft Identity Platform](https://learn.microsoft.com/en-us/entra/identity-platform/)
-- [Microsoft Authentication Library for Python](https://learn.microsoft.com/en-us/entra/msal/python/)
-- [MSAL Authorization-Code Flow](https://learn.microsoft.com/en-us/entra/msal/python/getting-started/acquiring-tokens)
-- [Microsoft Graph Documentation](https://learn.microsoft.com/en-us/graph/)
-- [Microsoft Graph Education API](https://learn.microsoft.com/en-us/graph/api/resources/education-overview)
-- [Microsoft Graph — List Taught Classes](https://learn.microsoft.com/en-us/graph/api/educationuser-list-taughtclasses?view=graph-rest-1.0)
-- [Microsoft Graph — List Class Members](https://learn.microsoft.com/en-us/graph/api/educationclass-list-members?view=graph-rest-1.0)
-
-### Internal Project Documentation
-
-| Document | Description |
-|---|---|
-| [Architecture](docs/Architecture.md) | Application architecture and organization. |
-| [Foundations](docs/foundations.md) | Authentication, authorization, storage, and foundational decisions. |
-| [API Naming Rules](docs/api-naming-rules.md) | API endpoint naming conventions. |
-| [Database Migrations](docs/database-migration.md) | Database migration procedures. |
-| [Git Rules](docs/git-rules.md) | Version control and collaboration rules. |
-| [Project Rules](docs/rules.md) | General development standards. |
-| [WAF Documentation](docs/waf.md) | Web gateway and firewall configuration. |
-| [Evaluator Setup Script](scripts/evaluator-setup.sh) | Automated application setup and verification. |
-
-### Artificial Intelligence Usage
-
-Artificial intelligence tools were used to assist with project documentation and technical review.
-
-ChatGPT was used to:
-
-- Review the repository structure and dependency configuration.
-- Review the official ft_transcendence subject requirements.
-- Organize and update the README documentation.
-- Document the application architecture and database relationships.
-- Identify candidate modules based on repository functionality.
-- Improve installation and evaluation instructions.
-
-TODO: Document all additional AI-assisted development activities, including the tools used, the specific features or components affected, generated or modified code, debugging assistance, testing assistance, and how the team verified the resulting work.
-
-All team members are responsible for understanding, reviewing, testing, and explaining the code and technical decisions associated with their contributions.
-
----
-
-## Known Limitations
-
-- The default deployment is intended for local development and evaluation.
-- Remote deployment requires additional TLS and production infrastructure configuration.
-- Microsoft authentication and roster synchronization require external Microsoft Entra configuration and appropriate tenant consent.
-- Microsoft roster synchronization does not automatically remove existing local enrollments.
-- The demonstration seeder does not automatically create an administrator account.
-- Vault recovery material must be preserved to recover an existing initialized Vault.
-- Module point eligibility depends on successful demonstration of all applicable subject requirements.
-
----
-
-## License
-
-This project was developed as part of the 42 curriculum for educational purposes.
+**Assigned roles:** Developer.
