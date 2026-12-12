@@ -72,6 +72,7 @@ read_env_value() {
 check_required_files() {
   local file
   local required_files=(
+    "scripts/generate-certs.sh"
     ".env.example"
     "docker-compose.yml"
     "be/Dockerfile"
@@ -110,11 +111,11 @@ check_port_available() {
 
   if command -v ss >/dev/null 2>&1; then
     if ss -H -ltn "sport = :${port}" | grep -q .; then
-      fail "TCP port ${port} is already in use. Change WAF_HTTP_PORT in .env or stop the other service."
+      fail "TCP port ${port} is already in use. Change the corresponding WAF port in .env or stop the other service."
     fi
   elif command -v lsof >/dev/null 2>&1; then
     if lsof -nP -iTCP:"${port}" -sTCP:LISTEN >/dev/null 2>&1; then
-      fail "TCP port ${port} is already in use. Change WAF_HTTP_PORT in .env or stop the other service."
+      fail "TCP port ${port} is already in use. Change the corresponding WAF port in .env or stop the other service."
     fi
   else
     fail "Cannot verify TCP port availability: install ss (iproute2) or lsof, then rerun."
@@ -201,6 +202,7 @@ printf '[1/8] Checking system requirements...\n'
 check_required_files
 command -v docker >/dev/null 2>&1 || fail "Docker is required. Install Docker Engine or Docker Desktop."
 command -v curl >/dev/null 2>&1 || fail "curl is required for application health checks."
+command -v openssl >/dev/null 2>&1 || fail "OpenSSL is required for TLS certificate generation."
 docker compose version >/dev/null 2>&1 || fail "Docker Compose is required. Install the Docker Compose plugin."
 docker info >/dev/null 2>&1 || fail "The Docker daemon is not running or the current user cannot access it."
 
@@ -225,37 +227,40 @@ if [[ -L "${RECOVERY_DIR}" || ( -e "${RECOVERY_DIR}" && ! -d "${RECOVERY_DIR}" )
   fail "Vault recovery directory is not a regular directory; it was left unchanged."
 fi
 mkdir -p "${RECOVERY_DIR}"
-chmod 700 "${RECOVERY_DIR}" 2>/dev/null || sudo chmod 700 "${RECOVERY_DIR}" ||
+chmod 700 "${RECOVERY_DIR}" ||
   fail "Could not restrict permissions on the Vault recovery directory."
 export EVALUATOR_VAULT_RECOVERY_DIR="${RECOVERY_DIR}"
 
-WAF_PORT="$(read_env_value WAF_HTTP_PORT)"
+WAF_HTTP_PORT="$(read_env_value WAF_HTTP_PORT)"
+WAF_PORT="$(read_env_value WAF_HTTPS_PORT)"
 WAF_ORIGIN="$(read_env_value WAF_PUBLIC_ORIGIN)"
-WAF_PORT="${WAF_PORT:-8080}"
-WAF_ORIGIN="${WAF_ORIGIN:-http://localhost:${WAF_PORT}}"
+
+WAF_HTTP_PORT="${WAF_HTTP_PORT:-8080}"
+WAF_PORT="${WAF_PORT:-8443}"
+WAF_ORIGIN="${WAF_ORIGIN:-https://localhost:${WAF_PORT}}"
 WAF_ORIGIN="${WAF_ORIGIN%/}"
 
-[[ "${WAF_PORT}" =~ ^[0-9]+$ ]] && (( WAF_PORT >= 1 && WAF_PORT <= 65535 )) ||
-  fail "WAF_HTTP_PORT in .env must be a TCP port from 1 through 65535."
-if [[ "${WAF_ORIGIN}" =~ ^(https?)://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:([0-9]{1,5}))?$ ]]; then
-  WAF_SCHEME="${BASH_REMATCH[1]}"
-  ORIGIN_PORT="${BASH_REMATCH[4]}"
+for port in "${WAF_HTTP_PORT}" "${WAF_PORT}"; do
+  [[ "${port}" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) ||
+    fail "WAF_HTTP_PORT and WAF_HTTPS_PORT must be valid TCP ports."
+done
+[[ "${WAF_HTTP_PORT}" != "${WAF_PORT}" ]] ||
+  fail "HTTP and HTTPS ports must be different."
+
+if [[ "${WAF_ORIGIN}" =~ ^https://(localhost|127\.0\.0\.1)(:([0-9]{1,5}))?$ ]]; then
+  ORIGIN_PORT="${BASH_REMATCH[3]:-443}"
 else
-  fail "WAF_PUBLIC_ORIGIN in .env must contain only a scheme, host, and optional port."
-fi
-if [[ -z "${ORIGIN_PORT}" ]]; then
-  if [[ "${WAF_SCHEME}" == "https" ]]; then
-    ORIGIN_PORT=443
-  else
-    ORIGIN_PORT=80
-  fi
+  fail "WAF_PUBLIC_ORIGIN must be an HTTPS origin for localhost or 127.0.0.1."
 fi
 [[ "${ORIGIN_PORT}" == "${WAF_PORT}" ]] ||
-  fail "WAF_PUBLIC_ORIGIN's port must match WAF_HTTP_PORT (${WAF_PORT}); update both values in .env."
+  fail "WAF_PUBLIC_ORIGIN's port must match WAF_HTTPS_PORT (${WAF_PORT})."
 
 compose config --quiet || fail "Docker Compose configuration is invalid. Check .env and docker-compose.yml."
 check_port_available "${WAF_PORT}"
+check_port_available "${WAF_HTTP_PORT}"
 
+bash "${SCRIPT_DIR}/generate-certs.sh" ||
+  fail "TLS certificate generation failed."
 printf '\n[3/8] Building Docker images...\n'
 COMPOSE_LOGS_ENABLED=1
 compose build backend frontend || fail "Building the backend or frontend image failed."
@@ -343,10 +348,15 @@ schema_check="$(
 [[ "${schema_check}" == "t" ]] ||
   fail "The database is missing one or more required application tables."
 
-curl --noproxy '*' --fail --silent --show-error --max-time 15 "${WAF_ORIGIN}/api/healthz" >/dev/null ||
-  fail "The backend health endpoint did not pass through the gateway."
-curl --noproxy '*' --fail --silent --show-error --max-time 15 "${WAF_ORIGIN}/" >/dev/null ||
-  fail "The frontend did not respond through the gateway."
+curl --noproxy '*' --fail --silent --show-error \
+  --cacert "${PROJECT_ROOT}/waf/certs/localhost.pem" \
+  --max-time 15 "${WAF_ORIGIN}/api/healthz" >/dev/null ||
+  fail "The backend HTTPS health endpoint did not pass through the gateway."
+
+curl --noproxy '*' --fail --silent --show-error \
+  --cacert "${PROJECT_ROOT}/waf/certs/localhost.pem" \
+  --max-time 15 "${WAF_ORIGIN}/" >/dev/null ||
+  fail "The frontend did not respond through the HTTPS gateway."
 if ! compose exec -T backend python - <<'PY'
 import os
 import hvac

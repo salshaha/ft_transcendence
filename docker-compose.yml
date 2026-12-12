@@ -26,6 +26,7 @@ services:
     networks:
       - backend_database
 
+ 
   backend:
     build:
       context: ./be
@@ -41,12 +42,12 @@ services:
       VAULT_AGENT_ADDR: http://vault-agent:8100
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
-      FRONTEND_ORIGIN: ${WAF_PUBLIC_ORIGIN:-http://localhost:8080}
-      FRONTEND_ORIGINS: ${WAF_PUBLIC_ORIGIN:-http://localhost:8080}
-      MICROSOFT_REDIRECT_URI: ${WAF_PUBLIC_ORIGIN:-http://localhost:8080}/auth/microsoft/callback
+      FRONTEND_ORIGIN: ${WAF_PUBLIC_ORIGIN:-https://localhost:8443}
+      FRONTEND_ORIGINS: ${WAF_PUBLIC_ORIGIN:-https://localhost:8443}
+      MICROSOFT_REDIRECT_URI: ${WAF_PUBLIC_ORIGIN:-https://localhost:8443}/auth/microsoft/callback
       MICROSOFT_TENANT_ID: ${MICROSOFT_TENANT_ID:-organizations}
       MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
-      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
       SESSION_LIFETIME_DAYS: ${SESSION_LIFETIME_DAYS:-14}
       RATE_LIMIT_STORAGE_URI: ${RATE_LIMIT_STORAGE_URI:-memory://}
       API_RATE_LIMIT: ${API_RATE_LIMIT:-300 per hour}
@@ -58,9 +59,12 @@ services:
       STORAGE_MAX_TASK_ATTACHMENT_BYTES: ${STORAGE_MAX_TASK_ATTACHMENT_BYTES:-26214400}
       STORAGE_MAX_PROJECT_SUBMISSION_BYTES: ${STORAGE_MAX_PROJECT_SUBMISSION_BYTES:-104857600}
       STORAGE_ROOT: /app/uploads
+      TLS_CERT_FILE: /etc/backend/certs/backend.pem
+      TLS_KEY_FILE: /etc/backend/certs/backend-key.pem
 
     volumes:
       - backend_uploads:/app/uploads
+      - ./be/certs:/etc/backend/certs:ro
 
     depends_on:
       postgres:
@@ -73,7 +77,7 @@ services:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/healthz', timeout=3)"
+        - "import ssl, urllib.request; ctx = ssl.create_default_context(cafile='/etc/backend/certs/backend.pem'); urllib.request.urlopen('https://127.0.0.1:5000/api/healthz', context=ctx, timeout=3)"
       interval: 10s
       timeout: 5s
       retries: 6
@@ -84,6 +88,8 @@ services:
       - backend_database
       - backend_vault
       - backend_egress
+
+
 
   frontend:
     build:
@@ -120,6 +126,7 @@ services:
 
     ports:
       - "${WAF_BIND_ADDRESS:-127.0.0.1}:${WAF_HTTP_PORT:-8080}:8080"
+      - "${WAF_BIND_ADDRESS:-127.0.0.1}:${WAF_HTTPS_PORT:-8443}:8443"
 
     env_file:
       - ./waf/modsecurity.env
@@ -136,9 +143,19 @@ services:
       - ./waf/nginx/proxy-headers.conf.template:/etc/nginx/templates/includes/proxy-headers.conf.template:ro
       - ./waf/nginx/security-headers.conf.template:/etc/nginx/templates/includes/security-headers.conf.template:ro
       - ./waf/modsecurity-override.conf.template:/etc/nginx/templates/modsecurity.d/modsecurity-override.conf.template:ro
+      - ./waf/certs:/etc/nginx/certs:ro
 
     healthcheck:
-      test: ["CMD", "curl", "--ipv4", "--fail", "--silent", "http://localhost:8080/healthz"]
+      test:
+        - CMD
+        - curl
+        - --ipv4
+        - --fail
+        - --silent
+        - --show-error
+        - --cacert
+        - /etc/nginx/certs/localhost.pem
+        - https://localhost:8443/api/healthz
       interval: 30s
       timeout: 5s
       retries: 3
@@ -158,6 +175,7 @@ services:
       - frontend_ingress
       - backend_ingress
       - waf_public
+
 
   vault:
     image: hashicorp/vault:2.2.2

@@ -9,3 +9,5 @@ build/
 .idea/
 be/uploads/
 /vault/credentials/
+/waf/certs/
+/be/certs/
