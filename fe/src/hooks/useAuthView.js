@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 
-const AUTH_VIEWS = new Set(["login", "forgot-password", "reset-password"]);
+const AUTH_VIEWS = new Set([
+  "login",
+  "forgot-password",
+  "reset-password",
+  "privacy-policy",
+  "terms-of-service",
+]);
 
 function readLocation() {
   if (typeof window === "undefined") {

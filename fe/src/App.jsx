@@ -4,6 +4,8 @@ import ResetPassword from "./pages/ResetPassword";
 import InstructorDashboard from "./pages/InstructorDashboard";
 import StudentDashboard from "./pages/StudentDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
+import LegalPage from "./pages/LegalPage";
+import LegalFooter from "./components/LegalFooter";
 import { getSession, logoutUser } from "./services/authService";
 import { useEffect, useState } from "react";
 import { useAuthView } from "./hooks/useAuthView";
@@ -72,6 +74,8 @@ export default function App() {
     navigate("login", { replace: true });
   }
 
+  const legalFooter = <LegalFooter />;
+
   const toast = error ? (
     <p className="fixed bottom-4 right-4 z-[70] rounded-xl bg-[#fff0f0] p-4 text-xs text-[#a94646]" role="alert">
       {error}
@@ -83,6 +87,15 @@ export default function App() {
       <main className="grid min-h-screen place-items-center bg-[#f5faf9] text-sm text-[#6d898b]" role="status">
         Restoring your session...
       </main>
+    );
+  }
+
+  if (view === "privacy-policy" || view === "terms-of-service") {
+    return (
+      <>
+        <LegalPage type={view === "privacy-policy" ? "privacy" : "terms"} onBack={showLogin} />
+        {legalFooter}
+      </>
     );
   }
 
@@ -108,6 +121,7 @@ export default function App() {
             onSuccess={handlePasswordResetSuccess}
           />
         )}
+        {legalFooter}
       </>
     );
   }
@@ -121,6 +135,7 @@ export default function App() {
         ) : (
           <StudentDashboard onLogout={handleLogout} onRequestPasswordReset={showForgotPassword} />
         )}
+        {legalFooter}
       </>
     );
   }
@@ -134,6 +149,7 @@ export default function App() {
           onLogout={handleLogout}
           onRequestPasswordReset={showForgotPassword}
         />
+        {legalFooter}
       </>
     );
   }
@@ -146,6 +162,7 @@ export default function App() {
         onForgotPassword={showForgotPassword}
         notice={notice}
       />
+      {legalFooter}
     </>
   );
 }

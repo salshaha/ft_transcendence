@@ -20,4 +20,4 @@ COPY . .
 EXPOSE 5000
 
 # Start Flask and make it accessible outside the container
-CMD ["python", "-m", "flask", "--app", "run", "run", "--host=0.0.0.0", "--port=5000"]
+CMD ["python", "run.py"]
