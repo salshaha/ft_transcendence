@@ -333,7 +333,22 @@ bash scripts/evaluator-setup.sh
 The application is served through the local gateway at the URL printed by the
 script (default: `http://localhost:8080`). The backend health endpoint is
 available at `/api/healthz` on that origin. Microsoft sign-in and roster sync
-are optional and are not configured by default.
+are optional. The example configuration contains the Microsoft application ID;
+on a first interactive setup, enter its client secret **value** at the hidden
+prompt to store it in Vault, or press Enter to skip Microsoft sign-in. Existing
+Vault secrets are preserved on reruns. For unattended setup, provide the path
+to a protected local file containing only the secret value:
+
+```bash
+EVALUATOR_MICROSOFT_CLIENT_SECRET_FILE=/secure/path/client-secret bash scripts/evaluator-setup.sh
+```
+
+Do not commit that file or the secret. The secret must belong to the configured
+Entra app and be unexpired; setup cannot verify that Microsoft will accept it.
+To replace an existing Vault value after rotating the secret, run
+`EVALUATOR_MICROSOFT_REPLACE_SECRET=1 bash scripts/evaluator-setup.sh` and enter
+the new value at the hidden prompt. Rerunning setup also resets the demo
+accounts' passwords as described below.
 
 The existing demo seeder creates instructor and student accounts; it does not
 create an admin account. Demo credentials:
@@ -749,8 +764,8 @@ does not receive Vault tokens or `.env` values.
 No manual secret files or Vault setup commands are needed for local
 evaluation. Microsoft sign-in and roster sync are optional; enabling them
 requires an Entra app registration and a `MICROSOFT_CLIENT_SECRET` stored in
-the Vault backend secret. The default local setup does not create that
-integration.
+the Vault backend secret. The setup prompt or protected secret file described
+above can add it without placing the value in the repository.
 
 ### Verify allowed and denied access
 

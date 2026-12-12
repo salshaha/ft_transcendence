@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 ENV_FILE="${PROJECT_ROOT}/.env"
 COMPOSE_LOGS_ENABLED=0
+MICROSOFT_SECRET_ADDED=0
 
 cd "${PROJECT_ROOT}"
 
@@ -127,6 +128,71 @@ database_query() {
     sh "${sql}"
 }
 
+configure_microsoft_secret() {
+  local client_id secret_state secret="" replace="${EVALUATOR_MICROSOFT_REPLACE_SECRET:-0}"
+  [[ "${replace}" == "0" || "${replace}" == "1" ]] ||
+    fail "EVALUATOR_MICROSOFT_REPLACE_SECRET must be 0 or 1."
+  client_id="${MICROSOFT_CLIENT_ID:-$(read_env_value MICROSOFT_CLIENT_ID)}"
+  if [[ -z "${client_id}" ]]; then
+    if [[ -n "${EVALUATOR_MICROSOFT_CLIENT_SECRET_FILE:-}" ]]; then
+      fail "Set MICROSOFT_CLIENT_ID in .env before supplying a Microsoft client secret."
+    fi
+    return
+  fi
+
+  # Read and write only through Vault; never pass the secret as an argument.
+  local vault_command='
+    export VAULT_ADDR=http://127.0.0.1:8200
+    VAULT_TOKEN=$(sed -n '\''s/.*"root_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'\'' /vault/recovery/vault-recovery.json | head -n 1)
+    [ -n "$VAULT_TOKEN" ] || exit 1
+    export VAULT_TOKEN
+    vault kv get -mount=secret ft-transcendence/backend >/dev/null
+    if vault kv get -field=MICROSOFT_CLIENT_SECRET -mount=secret ft-transcendence/backend >/dev/null 2>&1; then
+      if [ "$1" = status ]; then echo configured; exit 0; fi
+      if [ "${2:-0}" != 1 ]; then
+        echo "Microsoft client secret already exists; refusing to overwrite it." >&2
+        exit 1
+      fi
+    fi
+    if [ "$1" = status ]; then echo missing; exit 0; fi
+    vault kv patch -mount=secret ft-transcendence/backend MICROSOFT_CLIENT_SECRET=- >/dev/null
+  '
+  secret_state="$(compose run --rm -T --no-deps --entrypoint /bin/sh vault-init \
+    -eu -c "${vault_command}" sh status)" ||
+    fail "Could not check the Microsoft client secret in Vault."
+  if [[ "${secret_state}" == "configured" && "${replace}" != "1" ]]; then
+    printf 'Keeping the existing Microsoft client secret in Vault.\n'
+    return
+  fi
+  [[ "${secret_state}" == "missing" || "${secret_state}" == "configured" ]] ||
+    fail "Unexpected response while checking the Microsoft client secret in Vault."
+
+  if [[ -n "${EVALUATOR_MICROSOFT_CLIENT_SECRET_FILE:-}" ]]; then
+    [[ -f "${EVALUATOR_MICROSOFT_CLIENT_SECRET_FILE}" && -r "${EVALUATOR_MICROSOFT_CLIENT_SECRET_FILE}" ]] ||
+      fail "The Microsoft client secret file is not a readable regular file."
+    secret="$(cat -- "${EVALUATOR_MICROSOFT_CLIENT_SECRET_FILE}")" ||
+      fail "Could not read the Microsoft client secret file."
+    [[ -n "${secret}" ]] || fail "The Microsoft client secret file is empty."
+  elif [[ -t 0 ]]; then
+    printf 'Microsoft sign-in is optional. Enter the Entra client secret VALUE, or press Enter to skip.\n'
+    read -r -s -p 'Microsoft client secret: ' secret
+    printf '\n'
+  fi
+  [[ -n "${secret}" ]] || return 0
+  if [[ "${secret}" =~ [[:space:]] ]]; then
+    unset secret
+    fail "The Microsoft client secret must not contain whitespace; provide the secret value, not an ID."
+  fi
+  if ! printf '%s' "${secret}" | compose run --rm -T --no-deps --entrypoint /bin/sh vault-init \
+    -eu -c "${vault_command}" sh set "${replace}"; then
+    unset secret
+    fail "Could not save the Microsoft client secret in Vault."
+  fi
+  unset secret
+  MICROSOFT_SECRET_ADDED=1
+  printf 'Stored the Microsoft client secret in Vault.\n'
+}
+
 printf '==========================================\n'
 printf '       PROJECT EVALUATOR SETUP\n'
 printf '==========================================\n\n'
@@ -201,6 +267,7 @@ compose up -d --force-recreate vault-init ||
   fail "Vault initialization or unsealing failed. Check the Vault logs."
 compose up -d --wait --wait-timeout 180 postgres vault-agent ||
   fail "Infrastructure did not start healthy. Check Docker resources and the Vault/PostgreSQL logs."
+configure_microsoft_secret
 
 printf '\n[5/8] Waiting for PostgreSQL and verifying connectivity...\n'
 database_ready="$(database_query 'SELECT 1;')" ||
@@ -247,6 +314,14 @@ seed_check="$(
 printf '\n[8/8] Starting and verifying the complete application...\n'
 compose up -d --wait --wait-timeout 300 ||
   fail "One or more application services did not become healthy."
+if [[ "${MICROSOFT_SECRET_ADDED}" == "1" ]]; then
+  compose restart backend ||
+    fail "Could not restart the backend after configuring Microsoft sign-in."
+  compose up -d --wait --wait-timeout 180 backend ||
+    fail "The backend did not become healthy after configuring Microsoft sign-in."
+  compose exec -T waf nginx -s reload ||
+    fail "Could not reload the gateway after restarting the backend."
+fi
 running_services="$(compose ps --status running --services)"
 for service in postgres vault vault-agent backend frontend waf; do
   if ! grep -Fxq "${service}" <<<"${running_services}"; then
